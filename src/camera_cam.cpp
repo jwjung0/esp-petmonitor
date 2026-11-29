@@ -36,11 +36,12 @@ bool cameraCamBegin(void) {
   config.pixel_format = PIXFORMAT_JPEG;
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   config.fb_location = CAMERA_FB_IN_PSRAM;
-  config.jpeg_quality = 12;
+  // esp_camera: lower jpeg_quality = sharper JPEG (0–63).
+  config.jpeg_quality = 10;
   config.fb_count = 2;
 
   if (psramFound()) {
-    config.jpeg_quality = 10;
+    config.jpeg_quality = 8;
     config.fb_count = 2;
     config.grab_mode = CAMERA_GRAB_LATEST;
   } else {
@@ -58,13 +59,23 @@ bool cameraCamBegin(void) {
 
   sensor_t *s = esp_camera_sensor_get();
   if (s != nullptr) {
+    s->set_framesize(s, FRAMESIZE_QVGA);
     // OV3660 is often flipped / saturated out of the box.
     if (s->id.PID == OV3660_PID) {
       s->set_vflip(s, 1);
       s->set_brightness(s, 1);
       s->set_saturation(s, -2);
+      // Keep AEC/AGC on (brightness). Fix rolling LED/AC bands (KR 60 Hz):
+      // 0x3A00[5]=band on, [4]=0 forbids <1/120s exposure (default less-1-band
+      // causes moving brightness stripes under PWM LEDs), [2]=night off.
+      if (s->set_reg != nullptr) {
+        s->set_reg(s, 0x3A00, 0x34, 0x20);
+        // Manual band = 60 Hz (0x3C01[7]=1, 0x3C00[2]=0 → not 50 Hz).
+        s->set_reg(s, 0x3C01, 0x80, 0x80);
+        s->set_reg(s, 0x3C00, 0x04, 0x00);
+      }
+      Serial.println("OV3660 60Hz banding filter on (AEC still auto)");
     }
-    s->set_framesize(s, FRAMESIZE_QVGA);
   }
 
   s_ready = true;

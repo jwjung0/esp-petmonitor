@@ -4,11 +4,11 @@ ESP32-S3 SoftAP home camera firmware: **OV3660** live MJPEG + **HLK-LD1125H** 24
 
 ## Hardware
 
-| Part               | Role                                 |
-| ------------------ | ------------------------------------ |
-| ESP32-S3-N16R8 CAM | MCU + SoftAP + camera FPC            |
-| OV3660             | Camera module (board connector)      |
-| HLK-LD1125H        | 24 GHz presence / micro-motion radar |
+| Part                 | Role                                 |
+| -------------------- | ------------------------------------ |
+| ESP32-S3-N16R8 CAM   | MCU + SoftAP + camera FPC            |
+| OV3660 (120deg 75MM) | Camera module (board connector)      |
+| HLK-LD1125H          | 24 GHz presence / micro-motion radar |
 
 ### BOM (KRW)
 

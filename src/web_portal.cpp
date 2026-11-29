@@ -174,10 +174,20 @@ static esp_err_t handleStream(httpd_req_t *req) {
     return res;
   }
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   httpd_resp_set_hdr(req, "X-Framerate", "10");
 
+  // Cap SoftAP MJPEG — uncapped grab/send floods Wi‑Fi and looks like flicker.
+  static const int64_t kMinFrameUs = 100000; // ~10 FPS
   char partBuf[64];
+  int64_t lastFrameUs = 0;
   while (true) {
+    const int64_t nowUs = esp_timer_get_time();
+    const int64_t waitUs = kMinFrameUs - (nowUs - lastFrameUs);
+    if (lastFrameUs != 0 && waitUs > 2000) {
+      delay(static_cast<uint32_t>((waitUs + 500) / 1000));
+    }
+
     camera_fb_t *fb = esp_camera_fb_get();
     if (fb == nullptr) {
       Serial.println("stream: fb null");
@@ -196,6 +206,7 @@ static esp_err_t handleStream(httpd_req_t *req) {
                                   fb->len);
     }
     esp_camera_fb_return(fb);
+    lastFrameUs = esp_timer_get_time();
     if (res != ESP_OK) {
       break;
     }
