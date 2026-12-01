@@ -3,8 +3,10 @@
 
 #include "board_pins.h"
 #include "camera_cam.h"
+#include "dog_detect.h"
+#include "radar_push.h"
 #include "radar_sensor.h"
-#include "web_portal.h"
+#include "wifi_http.h"
 
 static void statusRgbOff(void) {
   // Force WS2812 dark so leftover UART-on-48 state does not leave a white LED.
@@ -15,29 +17,32 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println();
-  Serial.println("esp-homeCam boot");
+  Serial.println("esp-petcam boot");
   statusRgbOff();
 
-  // SoftAP first so portal comes up even if camera hangs.
-  webPortalBegin();
+  wifiHttpBegin();
 
   if (!cameraCamBegin()) {
-    Serial.println("Camera failed — portal still up (radar / blank stream)");
+    Serial.println("Camera failed — Wi‑Fi / radar still up");
+  } else if (!dogDetectBegin()) {
+    Serial.println("Dog detect failed — stream still up without boxes");
   }
 
   // Radar after Wi‑Fi/camera so 5V rail can settle; begin probes UART RX.
   radarSensorBegin();
+  radarPushBegin();
   statusRgbOff();
 
-  Serial.println("Ready — SoftAP HomeCam  http://192.168.4.1/");
+  Serial.println("Ready — STA + stream :81 + radar push");
 }
 
 void loop() {
   radarSensorPoll();
-  webPortalLoop();
+  radarPushPoll();
+  wifiHttpLoop();
 
-  // USB Serial → radar command forward (line-oriented).
-  static char line[96];
+  // USB Serial command line.
+  static char line[160];
   static size_t len = 0;
   while (Serial.available() > 0) {
     const int c = Serial.read();
@@ -49,6 +54,18 @@ void loop() {
         line[len] = '\0';
         if (strcmp(line, "radar_check") == 0) {
           radarSensorCheck();
+        } else if (strcmp(line, "wifi_clear") == 0) {
+          wifiHttpClearWifi();
+        } else if (strncmp(line, "wifi_ssid=", 10) == 0) {
+          wifiHttpSetSsid(line + 10);
+        } else if (strncmp(line, "wifi_pass=", 10) == 0) {
+          wifiHttpSetPass(line + 10);
+        } else if (strcmp(line, "backend_clear") == 0) {
+          radarPushClear();
+        } else if (strncmp(line, "backend_url=", 12) == 0) {
+          radarPushSetBackendUrl(line + 12);
+        } else if (strncmp(line, "push_token=", 11) == 0) {
+          radarPushSetToken(line + 11);
         } else {
           radarSensorSendCmd(line);
         }

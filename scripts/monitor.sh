@@ -9,6 +9,22 @@ ENV="app_s3"
 
 "$ROOT/scripts/flash.sh"
 
-echo "==> Opening serial monitor (Ctrl+C to quit)..."
-echo "    SoftAP HomeCam — http://192.168.4.1/"
-pio device monitor -e "$ENV"
+resolve_usbmodem_port() {
+  local ports=()
+  # shellcheck disable=SC2206
+  ports=(/dev/cu.usbmodem*)
+  if [[ ${#ports[@]} -eq 0 || ${ports[0]} == '/dev/cu.usbmodem*' ]]; then
+    return 1
+  fi
+  printf '%s\n' "${ports[0]}"
+}
+
+PORT="$(resolve_usbmodem_port || true)"
+if [[ -z "${PORT}" ]]; then
+  echo "==> No /dev/cu.usbmodem* after flash; open monitor manually." >&2
+  exit 1
+fi
+
+echo "==> Opening serial monitor on $PORT (Ctrl+C to quit)..."
+echo "    Wi‑Fi: wifi_ssid= / wifi_pass=   stream: http://petcam.local:81/stream"
+pio device monitor -e "$ENV" --port "$PORT"

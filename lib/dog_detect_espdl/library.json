@@ -1,0 +1,7 @@
+{
+  "name": "dog_detect_espdl",
+  "version": "0.2.2",
+  "build": {
+    "flags": ["-I.", "-Iisa"]
+  }
+}

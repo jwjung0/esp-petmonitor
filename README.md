@@ -1,14 +1,14 @@
-# esp-homeCam
+# esp-petcam
 
-ESP32-S3 SoftAP home camera firmware: **OV3660** live MJPEG + **HLK-LD1125H** 24 GHz radar (MOV/OCC presence / breathing proxy) on one offline web portal. PlatformIO + Arduino framework; board setup matches `esp-autoDriving` (N16R8 OPI PSRAM); radar UART parse matches `esp-radarsensor`.
+ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + **HLK-LD1125H** 24 GHz radar (MOV/OCC presence / breathing proxy). Wi‑Fi STA credentials live in NVS (set over USB serial). FastAPI pulls MJPEG video; the board **pushes** radar over an SSE-framed ingest stream. PlatformIO + Arduino framework; board setup matches `esp-autoDriving` (N16R8 OPI PSRAM); radar UART parse matches `esp-radarsensor`.
 
 ## Hardware
 
-| Part                 | Role                                 |
-| -------------------- | ------------------------------------ |
-| ESP32-S3-N16R8 CAM   | MCU + SoftAP + camera FPC            |
-| OV3660 (120deg 75MM) | Camera module (board connector)      |
-| HLK-LD1125H          | 24 GHz presence / micro-motion radar |
+| Part                 | Role                                      |
+| -------------------- | ----------------------------------------- |
+| ESP32-S3-N16R8 CAM   | MCU + Wi‑Fi (setup AP → STA) + camera FPC |
+| OV3660 (120deg 75MM) | Camera module (board connector)           |
+| HLK-LD1125H          | 24 GHz presence / micro-motion radar      |
 
 ### BOM (KRW)
 
@@ -44,25 +44,112 @@ Do **not** use GPIO **35 / 36 / 37** (PSRAM), **19 / 20** (USB), or camera pins 
 
 UART: **115200 8N1**. Mount the module a few cm from the Wi‑Fi antenna to reduce false triggers. Do **not** use GPIO48 for UART — it is the onboard WS2812 (bright white when driven).
 
-## SoftAP portal
+## Wi‑Fi (USB serial → STA)
 
-1. Flash firmware and power the board.
-2. Join Wi‑Fi AP **`HomeCam`** (open / no password).
-3. Open one of:
-   - **http://192.168.4.1/**
-   - **http://homecam.local/** (mDNS)
-   - **http://homecam.monitor/** (SoftAP DNS catch-all)
+No SoftAP / web portal. Credentials are saved in NVS.
 
-**UI**
+1. Flash firmware and open USB serial @ 115200.
+2. Set home Wi‑Fi once:
 
-- Live camera (`http://192.168.4.1:81/stream` MJPEG — separate port so radar API stays responsive)
-- **Video** and **Radar filter** on/off switches in the portal toolbar
-- Radar mode MOV / OCC + distance (UI single-flight polls `/api/live` every 250 ms; on-screen `age` / `poll` for lag diagnosis)
-- Offline canvas chart (~60 s)
-- Snapshot: **http://192.168.4.1/capture**
-- JSON: **http://192.168.4.1/api/live**
+```
+wifi_ssid=YourNetwork
+wifi_pass=YourPassword
+```
 
-OCC ≈ small motion / static presence (breathing proxy). MOV ≈ larger motion. No dedicated vitals UART mode on LD1125H.
+3. Serial prints the DHCP address when connected. Also:
+   - Stream: **http://petcam.local:81/stream**
+   - Radar (local): **http://petcam.local/api/live**
+   - Snapshot: **http://petcam.local/capture**
+
+Clear saved Wi‑Fi: `wifi_clear`.
+
+Camera boots in **JPEG HD 1280×720** with dog detection **off**. Detection remains available via `POST /api/detect?on=1` (switches to RGB565 QVGA).
+
+## FastAPI contract (video pull + radar push)
+
+Next.js / mobile talk to FastAPI only. Video is still pulled from the ESP; radar is pushed by the ESP.
+
+```
+ESP (petcam.local)
+  ├─ GET :81/stream              ← FastAPI pulls HD MJPEG
+  ├─ GET /api/live               ← optional local poll
+  └─ POST {backend}/api/radar/ingest  → SSE-framed radar push (~4 Hz)
+         ↓
+FastAPI
+  ├─ save on  → video file + radar log (each row stamped with receive ts)
+  └─ relay    → /stream + /api/live[/sse] to Next.js / app
+```
+
+### Video — `GET http://petcam.local:81/stream`
+
+- `multipart/x-mixed-replace` JPEG parts
+- About **8 FPS**, **1280×720**, often 80–200 KB each
+- Response header `X-Framerate: 8`
+- Hold the connection open; reconnect when it drops
+- Frames leave the board only while a client is reading this URL
+
+### Radar push — `POST {backend}/api/radar/ingest`
+
+**Plug-and-play:** after Wi‑Fi setup, the board browses mDNS `_petmonitor._tcp` (instance `petmonitor`), caches IP:port in NVS, and POSTs to `/api/radar/ingest`. No serial URL needed.
+
+| Field | Value |
+| ----- | ----- |
+| Type | `_petmonitor._tcp` |
+| Instance | `petmonitor` |
+| Port | `8120` (from service) |
+| Path | `/api/radar/ingest` |
+
+Boot order: try NVS cache → on fail, browse again. Push failures re-browse and refresh NVS.
+
+Optional last-resort override (USB serial, dotted IPv4 only — no DNS / `.local`):
+
+```
+backend_url=http://192.168.45.10:8120
+push_token=
+backend_clear
+```
+
+When STA is up, the board opens a long-lived chunked POST with `Content-Type: text/event-stream` and writes:
+
+```
+data: occ,0.90,120
+
+```
+
+Same wire fields as local `/api/live` (no `ts` — FastAPI stamps receive time). Reconnects with backoff on failure.
+
+### Radar local — `GET http://petcam.local/api/live`
+
+- `Content-Type: text/plain`
+- One line, split on `,`, no spaces, fixed positions:
+
+```
+occ,0.90,120
+```
+
+| Index | Field    | Rule                                                                                   |
+| ----- | -------- | -------------------------------------------------------------------------------------- |
+| 0     | `mode`   | `none`, `mov`, or `occ`. Unknown → treat as `none`.                                    |
+| 1     | `dis`    | meters, always two decimals (`%.2f`). UART distance. Still sent when `mode` is `none`. |
+| 2     | `age_ms` | integer ms since last mov/occ UART line; `0` if never reported.                        |
+
+`mov` ≈ larger motion. `occ` ≈ small motion / presence. `none` ≈ no presence (including after clearance with no new target).
+
+### Snapshot — `GET http://petcam.local/capture`
+
+One JPEG frame.
+
+### Save / relay (backend)
+
+- **Save on:** store feeds separately. Write JPEGs to a video file (MJPEG in MP4 or AVI, 8 fps). Append radar lines to a log. Prefix each stored radar line with UTC ISO-8601 ms receive time (`ts`). Stamp each video frame with its own `ts`. Save off closes both; the next save-on starts a new pair. Align later by `ts`.
+
+Saved radar row example (ESP does not send `ts`):
+
+```
+2026-12-01T03:50:00.123Z,occ,0.90,120
+```
+
+- **Relay:** FastAPI `GET /stream` repeats MJPEG; `GET /api/live` / `GET /api/live/sse` serve stamped radar from the push ingest. Viewers never open `petcam.local`.
 
 ## Serial
 
@@ -72,7 +159,14 @@ USB CDC @ 115200. Detection lines:
 
 Type a radar command and press Enter to forward (`get_all`, `rmax=8`, `mth1=60`, `save`, …).
 
-USB command **`radar_check`** probes the configured pins (URX=GPIO21 / UTX=GPIO47), runs UART loopback, and prints a raw hex dump.
+USB commands:
+
+- **`wifi_ssid=...`** / **`wifi_pass=...`** — save STA credentials (NVS) and connect
+- **`wifi_clear`** — erase saved SSID/password
+- **`radar_check`** — probes UART pins (URX=GPIO21 / UTX=GPIO47), loopback, raw hex dump
+- **`backend_url=http://A.B.C.D:8120`** — last-resort IPv4 override (no DNS)
+- **`push_token=...`** — optional ingest token (NVS)
+- **`backend_clear`** — erase override/cache → browse again
 
 ## Build / flash
 
@@ -94,26 +188,12 @@ pio device monitor -e app_s3
 ## Project layout
 
 ```
-include/board_pins.h   camera + radar pins
-src/main.cpp           boot order: SoftAP → camera → radar
-src/camera_cam.*       esp_camera (OV3660 JPEG)
-src/radar_sensor.*     LD1125H UART + NVS timing/filter
-src/radar_filter.*     1D Kalman on distance
-src/web_portal.*       SoftAP + esp_http_server
-src/web_page.h         embedded portal HTML
-web/index.html         edit UI here, then regenerate web_page.h
-scripts/               build / flash / monitor
-```
-
-Regenerate embedded HTML after editing `web/index.html`:
-
-```bash
-python3 - <<'PY'
-from pathlib import Path
-src = Path('web/index.html').read_text()
-Path('src/web_page.h').write_text(
-    '#pragma once\n#include <Arduino.h>\n\n'
-    'static const char WEB_PAGE_HTML[] PROGMEM = R"HOMECAMHTML(\n'
-    + src + '\n)HOMECAMHTML";\n')
-PY
+include/board_pins.h              camera + radar pins
+src/main.cpp                      boot: Wi‑Fi STA → camera → radar → push
+src/camera_cam.*                  esp_camera (OV3660 JPEG HD default)
+src/radar_sensor.*                LD1125H UART + NVS timing
+src/radar_push.*                  SSE chunked POST ingest to FastAPI
+src/radar_filter.*                1D Kalman (unused by /api/live)
+src/wifi_http.*                   STA + mDNS + /api/live + :81/stream
+scripts/                          build / flash / monitor
 ```
