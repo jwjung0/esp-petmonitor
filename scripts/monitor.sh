@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Flash firmware, then open serial monitor.
-# Usage: ./scripts/monitor.sh
+# Usage: ./scripts/monitor.sh [mp3]
+#   mp3   also upload data/ (passed through to flash.sh)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 ENV="app_s3"
 
-"$ROOT/scripts/flash.sh"
+"$ROOT/scripts/flash.sh" "$@"
 
 resolve_usbmodem_port() {
   local ports=()

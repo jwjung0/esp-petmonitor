@@ -3,6 +3,7 @@
 #include "camera_cam.h"
 #include "dog_detect.h"
 #include "radar_sensor.h"
+#include "speaker.h"
 
 #include <Arduino.h>
 #include <ESPmDNS.h>
@@ -230,6 +231,52 @@ static void releaseStreamJpeg(StreamJpeg *j) {
   j->heldFb = nullptr;
 }
 
+static esp_err_t handlePlay(httpd_req_t *req) {
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+  char volBuf[8] = {0};
+  if (queryGet(req, "vol", volBuf, sizeof(volBuf))) {
+    speakerSetVolume(atoi(volBuf));
+  }
+
+  const SpeakerStatus st = speakerPlay();
+  if (st == SPEAKER_BUSY) {
+    httpd_resp_set_status(req, "409 Conflict");
+    return httpd_resp_send(req, "{\"ok\":false,\"err\":\"busy\"}",
+                           HTTPD_RESP_USE_STRLEN);
+  }
+  if (st == SPEAKER_NO_FILE) {
+    httpd_resp_set_status(req, "404 Not Found");
+    return httpd_resp_send(req, "{\"ok\":false,\"err\":\"no file\"}",
+                           HTTPD_RESP_USE_STRLEN);
+  }
+  if (st != SPEAKER_STARTED) {
+    httpd_resp_set_status(req, "500 Internal Server Error");
+    return httpd_resp_send(req, "{\"ok\":false,\"err\":\"failed\"}",
+                           HTTPD_RESP_USE_STRLEN);
+  }
+  char buf[48];
+  const int n =
+      snprintf(buf, sizeof(buf), "{\"ok\":true,\"vol\":%d}", speakerGetVolume());
+  return httpd_resp_send(req, buf, n > 0 ? n : 0);
+}
+
+static esp_err_t handleVolume(httpd_req_t *req) {
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+  char volBuf[8] = {0};
+  if (queryGet(req, "vol", volBuf, sizeof(volBuf))) {
+    speakerSetVolume(atoi(volBuf));
+  }
+
+  char buf[48];
+  const int n =
+      snprintf(buf, sizeof(buf), "{\"ok\":true,\"vol\":%d}", speakerGetVolume());
+  return httpd_resp_send(req, buf, n > 0 ? n : 0);
+}
+
 static esp_err_t handleCapture(httpd_req_t *req) {
   if (!cameraCamReady()) {
     httpd_resp_set_status(req, "503 Service Unavailable");
@@ -326,6 +373,18 @@ static const httpd_uri_t kUriCapture = {.uri = "/capture",
                                         .method = HTTP_GET,
                                         .handler = handleCapture,
                                         .user_ctx = nullptr};
+static const httpd_uri_t kUriPlay = {.uri = "/api/play",
+                                     .method = HTTP_POST,
+                                     .handler = handlePlay,
+                                     .user_ctx = nullptr};
+static const httpd_uri_t kUriVolume = {.uri = "/api/volume",
+                                       .method = HTTP_POST,
+                                       .handler = handleVolume,
+                                       .user_ctx = nullptr};
+static const httpd_uri_t kUriVolumeGet = {.uri = "/api/volume",
+                                          .method = HTTP_GET,
+                                          .handler = handleVolume,
+                                          .user_ctx = nullptr};
 static const httpd_uri_t kUriStream = {.uri = "/stream",
                                        .method = HTTP_GET,
                                        .handler = handleStream,
@@ -339,7 +398,7 @@ static void startHttpServers(void) {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = 80;
   config.ctrl_port = 32768;
-  config.max_uri_handlers = 6;
+  config.max_uri_handlers = 8;
   config.max_open_sockets = 7;
   config.lru_purge_enable = true;
   config.stack_size = 8192;
@@ -351,6 +410,9 @@ static void startHttpServers(void) {
   httpd_register_uri_handler(s_httpd, &kUriLive);
   httpd_register_uri_handler(s_httpd, &kUriDetect);
   httpd_register_uri_handler(s_httpd, &kUriCapture);
+  httpd_register_uri_handler(s_httpd, &kUriPlay);
+  httpd_register_uri_handler(s_httpd, &kUriVolume);
+  httpd_register_uri_handler(s_httpd, &kUriVolumeGet);
 
   config.server_port = 81;
   config.ctrl_port = 32769;

@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
 # Compile, then upload only if compile succeeds.
-# Usage: ./scripts/flash.sh
+# Usage: ./scripts/flash.sh [mp3]
+#   mp3   also upload data/ (LittleFS), including sound.mp3
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 ENV="app_s3"
+UPLOAD_MP3=0
+
+if [[ $# -gt 1 ]]; then
+  echo "Usage: ./scripts/flash.sh [mp3]" >&2
+  exit 1
+fi
+if [[ $# -eq 1 ]]; then
+  case "$1" in
+    mp3|--mp3) UPLOAD_MP3=1 ;;
+    *)
+      echo "Usage: ./scripts/flash.sh [mp3]" >&2
+      exit 1
+      ;;
+  esac
+fi
 
 # Native USB-JTAG/CDC enumerates as cu.usbmodem*; never pick usbserial-* (other ESP32).
 resolve_usbmodem_port() {
@@ -33,4 +49,10 @@ fi
 
 echo "==> Compile OK — uploading via $PORT ..."
 pio run -e "$ENV" -t upload --upload-port "$PORT"
+
+if [[ "$UPLOAD_MP3" -eq 1 ]]; then
+  echo "==> Uploading data/ (LittleFS, sound.mp3) via $PORT ..."
+  pio run -e "$ENV" -t uploadfs --upload-port "$PORT"
+fi
+
 echo "==> Done."

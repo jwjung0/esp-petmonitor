@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "board_pins.h"
@@ -6,6 +7,7 @@
 #include "dog_detect.h"
 #include "radar_push.h"
 #include "radar_sensor.h"
+#include "speaker.h"
 #include "wifi_http.h"
 
 static void statusRgbOff(void) {
@@ -19,6 +21,7 @@ void setup() {
   Serial.println();
   Serial.println("esp-petcam boot");
   statusRgbOff();
+  speakerBegin();
 
   wifiHttpBegin();
 
@@ -66,6 +69,12 @@ void loop() {
           radarPushSetBackendUrl(line + 12);
         } else if (strncmp(line, "push_token=", 11) == 0) {
           radarPushSetToken(line + 11);
+        } else if (strcmp(line, "play") == 0) {
+          speakerPlay();
+        } else if (strncmp(line, "vol=", 4) == 0) {
+          speakerSetVolume(atoi(line + 4));
+        } else if (strcmp(line, "vol") == 0) {
+          Serial.printf("vol=%d\n", speakerGetVolume());
         } else {
           radarSensorSendCmd(line);
         }

@@ -1,4 +1,4 @@
-// ESP32-S3-N16R8 CAM + HLK-LD1125H pin map.
+// ESP32-S3-N16R8 CAM + HLK-LD1125H + MAX98357A pin map.
 #pragma once
 
 // ---- Forbidden / reserved ----
@@ -34,3 +34,14 @@
 #define PIN_RADAR_TX 47 // ESP UTX -> radar RX
 
 #define RADAR_UART_BAUD 115200
+
+// MAX98357A I2S. Right header, just below RX, top to bottom: 1, 2, 42, 41.
+// GPIO14 is the opposite rail. GPIO2 is the onboard LED — SD, so it stays
+// on while the amp is enabled instead of flickering with the I2S data.
+// GPIO41/42 are JTAG MTDI/MTMS; USB-JTAG stays on GPIO19/20.
+// SD low = shutdown (module has a pulldown). Drive high for left channel.
+// VIN = 3V3, GAIN open (9 dB) — 5 V / 12 dB+ exceeds the 1 W speaker.
+#define PIN_AMP_BCLK 1
+#define PIN_AMP_SD 2
+#define PIN_AMP_LRC 42
+#define PIN_AMP_DIN 41

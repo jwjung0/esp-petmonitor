@@ -9,6 +9,8 @@ ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + **HLK-LD1125H** 24 GHz radar
 | ESP32-S3-N16R8 CAM   | MCU + Wi‑Fi (setup AP → STA) + camera FPC |
 | OV3660 (120deg 75MM) | Camera module (board connector)           |
 | HLK-LD1125H          | 24 GHz presence / micro-motion radar      |
+| MAX98357A            | I2S class-D speaker amp                   |
+| 1609 8 Ω 1 W         | Speaker                                   |
 
 ### BOM (KRW)
 
@@ -17,7 +19,9 @@ ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + **HLK-LD1125H** 24 GHz radar
 | ESP32-S3 N16R8 CAM | 1   | 6,150      |
 | OV3660             | 1   | 7,900      |
 | HLK-LD1125H        | 1   | 14,000     |
-| **Total**          |     | **28,050** |
+| MAX98357A          | 1   | 1,350      |
+| 1609 8 Ω 1 W       | 1   | 410        |
+| **Total**          |     | **29,810** |
 
 ### Camera pins (board FPC)
 
@@ -43,6 +47,55 @@ Do **not** use GPIO **35 / 36 / 37** (PSRAM), **19 / 20** (USB), or camera pins 
 | RX      | **GPIO47** (ESP TX / UTX) |
 
 UART: **115200 8N1**. Mount the module a few cm from the Wi‑Fi antenna to reduce false triggers. Do **not** use GPIO48 for UART — it is the onboard WS2812 (bright white when driven).
+
+### Speaker wiring (MAX98357A)
+
+Power the amp from **3V3**. At 5 V it can deliver about **1.8 W** into 8 Ω and will overdrive this 1 W speaker. Leave **GAIN** open (**9 dB**). Do not tie GAIN to GND (12 dB) or through 100 kΩ to GND (15 dB).
+
+| MAX98357A | ESP32-S3 / speaker                                  |
+| --------- | --------------------------------------------------- |
+| VIN       | **3V3**                                             |
+| GND       | GND                                                 |
+| BCLK      | **GPIO1**                                           |
+| LRC       | **GPIO42**                                          |
+| DIN       | **GPIO41**                                          |
+| SD        | **GPIO2** (high = on, left channel; low = shutdown) |
+| GAIN      | open                                                |
+| OUT+      | speaker +                                           |
+| OUT−      | speaker −                                           |
+
+These four sit together on the right header, just below RX: **1, 2, 42, 41**. GPIO14 is the other rail. Class-D bridge: do **not** ground either speaker lead. The module pulldown holds SD in shutdown until GPIO2 is driven high; that pin also drives the onboard LED, so the LED stays on while a clip is playing. GPIO41/42 are JTAG MTDI/MTMS; USB-JTAG on GPIO19/20 is unchanged.
+
+### Sound file
+
+One clip, on the existing flash FS partition (3.4 MB LittleFS, separate from the firmware):
+
+```
+data/sound.mp3
+```
+
+On the board that path is `/sound.mp3`. Replacing the clip does not rebuild the firmware:
+
+```bash
+./scripts/flash.sh mp3
+```
+
+Mono MP3, 64 kbps, 22050 or 44100 Hz. Stereo is downmixed into the left I2S word. Keep the filename `sound.mp3`. Each `play` repeats the clip **5 times**.
+
+Software volume is **0–100** (default **80**, saved in NVS):
+
+```
+vol=50
+vol
+```
+
+```bash
+curl -X POST 'http://petcam.local/api/volume?vol=50'
+curl http://petcam.local/api/volume
+curl -X POST 'http://petcam.local/api/play?vol=50'
+```
+
+Play it from USB serial with `play`, or `POST http://petcam.local/api/play`.
 
 ## Wi‑Fi (USB serial → STA)
 
@@ -92,12 +145,12 @@ FastAPI
 
 **Plug-and-play:** after Wi‑Fi setup, the board browses mDNS `_petmonitor._tcp` (instance `petmonitor`), caches IP:port in NVS, and POSTs to `/api/radar/ingest`. No serial URL needed.
 
-| Field | Value |
-| ----- | ----- |
-| Type | `_petmonitor._tcp` |
-| Instance | `petmonitor` |
-| Port | `8120` (from service) |
-| Path | `/api/radar/ingest` |
+| Field    | Value                 |
+| -------- | --------------------- |
+| Type     | `_petmonitor._tcp`    |
+| Instance | `petmonitor`          |
+| Port     | `8120` (from service) |
+| Path     | `/api/radar/ingest`   |
 
 Boot order: try NVS cache → on fail, browse again. Push failures re-browse and refresh NVS.
 
@@ -139,6 +192,14 @@ occ,0.90,120
 
 One JPEG frame.
 
+### Play — `POST http://petcam.local/api/play`
+
+Plays `/sound.mp3` from LittleFS, **5 times**. Optional `?vol=0..100` sets and saves volume first. Returns `{"ok":true,"vol":80}` immediately. `409` if a clip is already playing, `404` if the file was never uploaded.
+
+### Volume — `GET|POST http://petcam.local/api/volume`
+
+Software PCM gain **0–100**. `POST` / `GET` with `?vol=50` saves to NVS. Response: `{"ok":true,"vol":50}`.
+
 ### Save / relay (backend)
 
 - **Save on:** store feeds separately. Write JPEGs to a video file (MJPEG in MP4 or AVI, 8 fps). Append radar lines to a log. Prefix each stored radar line with UTC ISO-8601 ms receive time (`ts`). Stamp each video frame with its own `ts`. Save off closes both; the next save-on starts a new pair. Align later by `ts`.
@@ -155,7 +216,7 @@ Saved radar row example (ESP does not send `ts`):
 
 USB CDC @ 115200. Detection lines:
 
-- `MOV 1.23 m (raw 1.25)` / `OCC 0.85 m (raw 0.90)` (rate-limited ~2 Hz)
+- `MOV 1.23 m` / `OCC 0.85 m` (rate-limited ~2 Hz)
 
 Type a radar command and press Enter to forward (`get_all`, `rmax=8`, `mth1=60`, `save`, …).
 
@@ -167,13 +228,16 @@ USB commands:
 - **`backend_url=http://A.B.C.D:8120`** — last-resort IPv4 override (no DNS)
 - **`push_token=...`** — optional ingest token (NVS)
 - **`backend_clear`** — erase override/cache → browse again
+- **`play`** — play `/sound.mp3` from LittleFS (5×)
+- **`vol=0..100`** / **`vol`** — set or print software volume (NVS)
 
 ## Build / flash
 
 ```bash
 brew install platformio   # once
 ./scripts/build.sh        # compile
-./scripts/flash.sh        # compile + upload
+./scripts/flash.sh        # compile + upload firmware
+./scripts/flash.sh mp3    # firmware + data/sound.mp3 (LittleFS)
 ./scripts/monitor.sh      # flash + serial monitor
 ```
 
@@ -182,18 +246,20 @@ Or:
 ```bash
 pio run -e app_s3
 pio run -e app_s3 -t upload
+pio run -e app_s3 -t uploadfs   # same LittleFS upload as ./scripts/flash.sh mp3
 pio device monitor -e app_s3
 ```
 
 ## Project layout
 
 ```
-include/board_pins.h              camera + radar pins
+include/board_pins.h              camera + radar + amp pins
 src/main.cpp                      boot: Wi‑Fi STA → camera → radar → push
 src/camera_cam.*                  esp_camera (OV3660 JPEG HD default)
 src/radar_sensor.*                LD1125H UART + NVS timing
 src/radar_push.*                  SSE chunked POST ingest to FastAPI
-src/radar_filter.*                1D Kalman (unused by /api/live)
+src/speaker.*                     MP3 → MAX98357A (/sound.mp3 on LittleFS, 5×)
 src/wifi_http.*                   STA + mDNS + /api/live + :81/stream
+data/sound.mp3                   clip uploaded with uploadfs (LittleFS)
 scripts/                          build / flash / monitor
 ```
