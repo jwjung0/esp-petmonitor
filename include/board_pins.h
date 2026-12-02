@@ -45,3 +45,7 @@
 #define PIN_AMP_SD 2
 #define PIN_AMP_LRC 42
 #define PIN_AMP_DIN 41
+
+// Push to GND (INPUT_PULLUP). Same right header as amp: …41, 40, 39, 38…
+// Press cancels in-progress play; release does not resume. Do not use 35–37 (PSRAM).
+#define PIN_STOP_BTN 40

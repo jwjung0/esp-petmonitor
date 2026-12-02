@@ -20,6 +20,10 @@ void speakerBegin(void);
 // Decode /sound.mp3 and play it 5 times. Returns immediately.
 SpeakerStatus speakerPlay(void);
 
+// Interrupt and permanently cancel in-progress play. Release of the stop
+// button does not resume; call speakerPlay() to start again.
+void speakerStop(void);
+
 // Software volume 0–100 (PCM scale). Persisted in NVS.
 int speakerGetVolume(void);
 void speakerSetVolume(int percent);

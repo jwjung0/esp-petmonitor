@@ -22,6 +22,7 @@ void setup() {
   Serial.println("esp-petcam boot");
   statusRgbOff();
   speakerBegin();
+  pinMode(PIN_STOP_BTN, INPUT_PULLUP);
 
   wifiHttpBegin();
 
@@ -43,6 +44,24 @@ void loop() {
   radarSensorPoll();
   radarPushPoll();
   wifiHttpLoop();
+
+  // GPIO40 stop button: falling edge cancels play (release does not resume).
+  {
+    static int lastStable = HIGH;
+    static int lastRaw = HIGH;
+    static uint32_t lastChangeMs = 0;
+    const int raw = digitalRead(PIN_STOP_BTN);
+    const uint32_t now = millis();
+    if (raw != lastRaw) {
+      lastRaw = raw;
+      lastChangeMs = now;
+    } else if (raw != lastStable && (now - lastChangeMs) >= 40) {
+      lastStable = raw;
+      if (lastStable == LOW) {
+        speakerStop();
+      }
+    }
+  }
 
   // USB Serial command line.
   static char line[160];
@@ -71,6 +90,8 @@ void loop() {
           radarPushSetToken(line + 11);
         } else if (strcmp(line, "play") == 0) {
           speakerPlay();
+        } else if (strcmp(line, "stop") == 0) {
+          speakerStop();
         } else if (strncmp(line, "vol=", 4) == 0) {
           speakerSetVolume(atoi(line + 4));
         } else if (strcmp(line, "vol") == 0) {

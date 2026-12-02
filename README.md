@@ -64,7 +64,18 @@ Power the amp from **3V3**. At 5 V it can deliver about **1.8 W** into 8 Ω and 
 | OUT+      | speaker +                                           |
 | OUT−      | speaker −                                           |
 
-These four sit together on the right header, just below RX: **1, 2, 42, 41**. GPIO14 is the other rail. Class-D bridge: do **not** ground either speaker lead. The module pulldown holds SD in shutdown until GPIO2 is driven high; that pin also drives the onboard LED, so the LED stays on while a clip is playing. GPIO41/42 are JTAG MTDI/MTMS; USB-JTAG on GPIO19/20 is unchanged.
+These four sit together on the right header, just below RX: **1, 2, 42, 41**. Next on that rail: **40, 39, 38**. GPIO14 is the other rail. Class-D bridge: do **not** ground either speaker lead. The module pulldown holds SD in shutdown until GPIO2 is driven high; that pin also drives the onboard LED, so the LED stays on while a clip is playing. GPIO41/42 are JTAG MTDI/MTMS; USB-JTAG on GPIO19/20 is unchanged.
+
+### Stop button (cancel play)
+
+Push switch on the same right header as the amp:
+
+| Signal | Wiring |
+| ------ | ------ |
+| **GPIO40** | one side of the push switch |
+| **GND** | other side |
+
+Internal pull-up (`INPUT_PULLUP`); no external resistor. **Press** interrupts and permanently cancels the current `/sound.mp3` session (amp off, play task ends). **Release does not resume** — start again with `play` or `POST /api/play`. Do not use GPIO **35 / 36 / 37** (PSRAM).
 
 ### Sound file
 
@@ -95,7 +106,7 @@ curl http://petcam.local/api/volume
 curl -X POST 'http://petcam.local/api/play?vol=50'
 ```
 
-Play it from USB serial with `play`, or `POST http://petcam.local/api/play`.
+Play it from USB serial with `play`, or `POST http://petcam.local/api/play`. Cancel with the GPIO40 button or serial `stop`.
 
 ## Wi‑Fi (USB serial → STA)
 
@@ -229,6 +240,7 @@ USB commands:
 - **`push_token=...`** — optional ingest token (NVS)
 - **`backend_clear`** — erase override/cache → browse again
 - **`play`** — play `/sound.mp3` from LittleFS (5×)
+- **`stop`** — cancel in-progress play (same as GPIO40 button; no resume)
 - **`vol=0..100`** / **`vol`** — set or print software volume (NVS)
 
 ## Build / flash

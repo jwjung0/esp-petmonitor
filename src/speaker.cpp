@@ -27,6 +27,7 @@ static const int kDefVolume = 80;
 
 static bool s_mounted = false;
 static volatile bool s_busy = false;
+static volatile bool s_stop = false;
 static volatile int s_volume = kDefVolume;
 static Preferences s_prefs;
 static i2s_chan_handle_t s_tx = nullptr;
@@ -51,6 +52,9 @@ static void ampEnable(bool on) {
 static bool writeAll(const void *src, size_t n) {
   const uint8_t *p = static_cast<const uint8_t *>(src);
   while (n > 0) {
+    if (s_stop) {
+      return false;
+    }
     size_t wrote = 0;
     if (i2s_channel_write(s_tx, p, n, &wrote, 1000) != ESP_OK || wrote == 0) {
       return false;
@@ -123,6 +127,9 @@ static bool writeMono(const int16_t *mono, int samples) {
   int16_t chunk[256];
   int n = 0;
   for (int i = 0; i < samples; ++i) {
+    if (s_stop) {
+      return false;
+    }
     int32_t s = static_cast<int32_t>(mono[i]) * s_volume / 100;
     if (s > 32767) {
       s = 32767;
@@ -150,6 +157,9 @@ static bool writeSilence(int samples) {
   memset(zeros, 0, sizeof(zeros));
   int left = samples * 2; // stereo frames
   while (left > 0) {
+    if (s_stop) {
+      return false;
+    }
     const int n = left > 128 ? 128 : left;
     if (!writeAll(zeros, static_cast<size_t>(n) * sizeof(int16_t))) {
       return false;
@@ -252,21 +262,34 @@ static void playClip(const uint8_t *data, size_t size) {
   ampEnable(true);
   const int gap = hz / 10; // 100 ms between repeats
   for (int loop = 0; loop < kPlayLoops; ++loop) {
+    if (s_stop) {
+      break;
+    }
     Serial.printf("play: loop %d/%d\n", loop + 1, kPlayLoops);
     if (!writeMono(mono, static_cast<int>(monoLen))) {
-      Serial.println("play: i2s write failed");
+      if (!s_stop) {
+        Serial.println("play: i2s write failed");
+      }
       break;
     }
     if (loop + 1 < kPlayLoops && !writeSilence(gap)) {
-      Serial.println("play: i2s write failed");
+      if (!s_stop) {
+        Serial.println("play: i2s write failed");
+      }
       break;
     }
   }
-  writeSilence(128);
+  if (!s_stop) {
+    writeSilence(128);
+  }
   ampEnable(false);
   i2sStop();
   heap_caps_free(mono);
-  Serial.println("play: done");
+  if (s_stop) {
+    Serial.println("play: cancelled");
+  } else {
+    Serial.println("play: done");
+  }
 }
 
 static void freeClip(void) {
@@ -362,6 +385,17 @@ void speakerBegin(void) {
   file.close();
 }
 
+void speakerStop(void) {
+  if (!s_busy) {
+    return;
+  }
+  s_stop = true;
+  // Drop amp immediately so the user hears silence before the play task
+  // finishes draining its current I2S chunk.
+  ampEnable(false);
+  Serial.println("play: stop requested");
+}
+
 SpeakerStatus speakerPlay(void) {
   if (s_busy) {
     Serial.println("play: busy");
@@ -384,6 +418,7 @@ SpeakerStatus speakerPlay(void) {
   if (!loadClipFromFs()) {
     return SPEAKER_FAILED;
   }
+  s_stop = false;
   s_busy = true;
   TaskHandle_t handle = xTaskCreateStaticPinnedToCore(
       playTask, "mp3", kPlayStackWords, nullptr, 1, s_playStack, &s_playTcb, 1);
