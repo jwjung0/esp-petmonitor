@@ -1,4 +1,4 @@
-# esp-petcam
+# esp-petmonitor
 
 ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + **HLK-LD1125H** 24 GHz radar (MOV/OCC presence / breathing proxy). Wi‑Fi STA credentials live in NVS (set over USB serial). FastAPI pulls MJPEG video; the board **pushes** radar over an SSE-framed ingest stream. PlatformIO + Arduino framework; board setup matches `esp-autoDriving` (N16R8 OPI PSRAM); radar UART parse matches `esp-radarsensor`.
 
@@ -101,12 +101,12 @@ vol
 ```
 
 ```bash
-curl -X POST 'http://petcam.local/api/volume?vol=50'
-curl http://petcam.local/api/volume
-curl -X POST 'http://petcam.local/api/play?vol=50'
+curl -X POST 'http://petmonitor.local/api/volume?vol=50'
+curl http://petmonitor.local/api/volume
+curl -X POST 'http://petmonitor.local/api/play?vol=50'
 ```
 
-Play it from USB serial with `play`, or `POST http://petcam.local/api/play`. Cancel with the GPIO40 button or serial `stop`.
+Play it from USB serial with `play`, or `POST http://petmonitor.local/api/play`. Cancel with the GPIO40 button or serial `stop`.
 
 ## Wi‑Fi (USB serial → STA)
 
@@ -121,9 +121,9 @@ wifi_pass=YourPassword
 ```
 
 3. Serial prints the DHCP address when connected. Also:
-   - Stream: **http://petcam.local:81/stream**
-   - Radar (local): **http://petcam.local/api/live**
-   - Snapshot: **http://petcam.local/capture**
+   - Stream: **http://petmonitor.local:81/stream**
+   - Radar (local): **http://petmonitor.local/api/live**
+   - Snapshot: **http://petmonitor.local/capture**
 
 Clear saved Wi‑Fi: `wifi_clear`.
 
@@ -134,7 +134,7 @@ Camera boots in **JPEG HD 1280×720** with dog detection **off**. Detection rema
 Next.js / mobile talk to FastAPI only. Video is still pulled from the ESP; radar is pushed by the ESP.
 
 ```
-ESP (petcam.local)
+ESP (petmonitor.local)
   ├─ GET :81/stream              ← FastAPI pulls HD MJPEG
   ├─ GET /api/live               ← optional local poll
   └─ POST {backend}/api/radar/ingest  → SSE-framed radar push (~4 Hz)
@@ -144,7 +144,7 @@ FastAPI
   └─ relay    → /stream + /api/live[/sse] to Next.js / app
 ```
 
-### Video — `GET http://petcam.local:81/stream`
+### Video — `GET http://petmonitor.local:81/stream`
 
 - `multipart/x-mixed-replace` JPEG parts
 - About **8 FPS**, **1280×720**, often 80–200 KB each
@@ -182,7 +182,7 @@ data: occ,0.90,120
 
 Same wire fields as local `/api/live` (no `ts` — FastAPI stamps receive time). Reconnects with backoff on failure.
 
-### Radar local — `GET http://petcam.local/api/live`
+### Radar local — `GET http://petmonitor.local/api/live`
 
 - `Content-Type: text/plain`
 - One line, split on `,`, no spaces, fixed positions:
@@ -199,15 +199,15 @@ occ,0.90,120
 
 `mov` ≈ larger motion. `occ` ≈ small motion / presence. `none` ≈ no presence (including after clearance with no new target).
 
-### Snapshot — `GET http://petcam.local/capture`
+### Snapshot — `GET http://petmonitor.local/capture`
 
 One JPEG frame.
 
-### Play — `POST http://petcam.local/api/play`
+### Play — `POST http://petmonitor.local/api/play`
 
 Plays `/sound.mp3` from LittleFS, **5 times**. Optional `?vol=0..100` sets and saves volume first. Returns `{"ok":true,"vol":80}` immediately. `409` if a clip is already playing, `404` if the file was never uploaded.
 
-### Volume — `GET|POST http://petcam.local/api/volume`
+### Volume — `GET|POST http://petmonitor.local/api/volume`
 
 Software PCM gain **0–100**. `POST` / `GET` with `?vol=50` saves to NVS. Response: `{"ok":true,"vol":50}`.
 
@@ -221,7 +221,7 @@ Saved radar row example (ESP does not send `ts`):
 2026-12-01T03:50:00.123Z,occ,0.90,120
 ```
 
-- **Relay:** FastAPI `GET /stream` repeats MJPEG; `GET /api/live` / `GET /api/live/sse` serve stamped radar from the push ingest. Viewers never open `petcam.local`.
+- **Relay:** FastAPI `GET /stream` repeats MJPEG; `GET /api/live` / `GET /api/live/sse` serve stamped radar from the push ingest. Viewers never open `petmonitor.local`.
 
 ## Serial
 

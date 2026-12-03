@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *kMdnsHost = "petcam";
+static const char *kMdnsHost = "petmonitor";
 static const char *kNvsNs = "wifi";
 static const uint32_t kWifiRetryMs = 5000;
 static constexpr size_t kWifiStrMax = 64;

@@ -19,7 +19,7 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println();
-  Serial.println("esp-petcam boot");
+  Serial.println("esp-petmonitor boot");
   statusRgbOff();
   speakerBegin();
   pinMode(PIN_STOP_BTN, INPUT_PULLUP);

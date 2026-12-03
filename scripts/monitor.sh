@@ -27,5 +27,5 @@ if [[ -z "${PORT}" ]]; then
 fi
 
 echo "==> Opening serial monitor on $PORT (Ctrl+C to quit)..."
-echo "    Wi‑Fi: wifi_ssid= / wifi_pass=   stream: http://petcam.local:81/stream"
+echo "    Wi‑Fi: wifi_ssid= / wifi_pass=   stream: http://petmonitor.local:81/stream"
 pio device monitor -e "$ENV" --port "$PORT"

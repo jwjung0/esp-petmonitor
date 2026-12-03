@@ -270,7 +270,7 @@ static bool openConn(void) {
   if (s_token[0] != '\0') {
     const int m =
         snprintf(req + n, sizeof(req) - (size_t)n,
-                 "X-Petcam-Token: %s\r\n", s_token);
+                 "X-Petmonitor-Token: %s\r\n", s_token);
     if (m <= 0 || n + m >= (int)sizeof(req)) {
       closeConn();
       return false;
