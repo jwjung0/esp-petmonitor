@@ -1,5 +1,6 @@
 #include "radar_push.h"
 
+#include "backend_config.h"
 #include "radar_sensor.h"
 
 #include <Arduino.h>
@@ -12,10 +13,10 @@
 #include <string.h>
 
 static const char *kNvsNs = "radpush";
-static const char *kService = "petmonitor"; // browse _petmonitor._tcp
+static const char *kService = "petmonitor"; // browse _petmonitor._tcp (local fallback)
 static const char *kProto = "tcp";
 static const char *kInstanceWanted = "petmonitor";
-static const uint16_t kDefaultPort = 8120;
+static const uint16_t kDefaultPort = (uint16_t)PETMONITOR_BACKEND_PORT;
 static const uint32_t kPushIntervalMs = 250;
 static const uint32_t kBackoffMinMs = 500;
 static const uint32_t kBackoffMaxMs = 8000;
@@ -24,9 +25,9 @@ static Preferences s_prefs;
 static WiFiClient s_client;
 
 static char s_token[64] = {0};
-// Optional manual override: dotted IPv4 only (no DNS / no .local).
-static char s_manualIp[16] = {0};
-static uint16_t s_manualPort = 0;
+// Fixed target: dotted IPv4 only (no DNS / no .local).
+static char s_fixedIp[16] = {0};
+static uint16_t s_fixedPort = 0;
 
 static IPAddress s_ip;
 static uint16_t s_port = kDefaultPort;
@@ -50,16 +51,41 @@ static const char *modeStr(RadarMode m) {
   }
 }
 
+static bool applyFixedIp(const char *ipStr, uint16_t port) {
+  IPAddress tip;
+  if (ipStr == nullptr || ipStr[0] == '\0' || !tip.fromString(ipStr)) {
+    return false;
+  }
+  snprintf(s_fixedIp, sizeof(s_fixedIp), "%u.%u.%u.%u", tip[0], tip[1], tip[2],
+           tip[3]);
+  s_fixedPort = (port != 0) ? port : kDefaultPort;
+  s_ip = tip;
+  s_port = s_fixedPort;
+  s_haveTarget = true;
+  s_fromCache = false;
+  s_forceBrowse = false;
+  return true;
+}
+
+static bool applyCompileTimeFixed(void) {
+  const char *builtIn = PETMONITOR_BACKEND_IP;
+  if (builtIn == nullptr || builtIn[0] == '\0') {
+    return false;
+  }
+  return applyFixedIp(builtIn, kDefaultPort);
+}
+
 static void loadFromNvs(void) {
   s_token[0] = '\0';
-  s_manualIp[0] = '\0';
-  s_manualPort = 0;
+  s_fixedIp[0] = '\0';
+  s_fixedPort = 0;
   s_haveTarget = false;
   s_fromCache = false;
   s_ip = IPAddress();
   s_port = kDefaultPort;
 
   if (!s_prefs.begin(kNvsNs, true)) {
+    (void)applyCompileTimeFixed();
     return;
   }
   String tok = s_prefs.getString("push_token", "");
@@ -73,27 +99,33 @@ static void loadFromNvs(void) {
     strncpy(s_token, tok.c_str(), sizeof(s_token) - 1);
     s_token[sizeof(s_token) - 1] = '\0';
   }
-  if (mip.length() > 0 && mip.length() < (int)sizeof(s_manualIp)) {
-    IPAddress tip;
-    if (tip.fromString(mip.c_str())) {
-      strncpy(s_manualIp, mip.c_str(), sizeof(s_manualIp) - 1);
-      s_manualIp[sizeof(s_manualIp) - 1] = '\0';
-      s_manualPort = (mport != 0) ? mport : kDefaultPort;
-      s_ip = tip;
-      s_port = s_manualPort;
-      s_haveTarget = true;
-      s_fromCache = false;
-      Serial.printf("radar_push: manual %s:%u\n", s_manualIp, (unsigned)s_port);
-      return;
-    }
+
+  // 1) NVS fixed IP (serial backend_url=)
+  if (mip.length() > 0 &&
+      applyFixedIp(mip.c_str(), (mport != 0) ? mport : kDefaultPort)) {
+    Serial.printf("radar_push: fixed NVS %s:%u\n", s_fixedIp, (unsigned)s_port);
+    return;
   }
+
+  // 2) Compile-time fixed IP
+  if (applyCompileTimeFixed()) {
+    Serial.printf("radar_push: fixed build %s:%u\n", s_fixedIp, (unsigned)s_port);
+    return;
+  }
+
+#if PETMONITOR_MDNS_FALLBACK
+  // 3) Local-only: last mDNS cache
   if (cip.length() > 0 && s_ip.fromString(cip.c_str()) && (uint32_t)s_ip != 0) {
     s_port = (cport != 0) ? cport : kDefaultPort;
     s_haveTarget = true;
     s_fromCache = true;
-    Serial.printf("radar_push: NVS cache %u.%u.%u.%u:%u\n", s_ip[0], s_ip[1],
+    Serial.printf("radar_push: NVS mDNS cache %u.%u.%u.%u:%u\n", s_ip[0], s_ip[1],
                   s_ip[2], s_ip[3], (unsigned)s_port);
   }
+#else
+  (void)cip;
+  (void)cport;
+#endif
 }
 
 static void saveTokenToNvs(void) {
@@ -104,12 +136,12 @@ static void saveTokenToNvs(void) {
   s_prefs.end();
 }
 
-static void saveManualToNvs(void) {
+static void saveFixedToNvs(void) {
   if (!s_prefs.begin(kNvsNs, false)) {
     return;
   }
-  s_prefs.putString("manual_ip", s_manualIp);
-  s_prefs.putUShort("manual_port", s_manualPort);
+  s_prefs.putString("manual_ip", s_fixedIp);
+  s_prefs.putUShort("manual_port", s_fixedPort);
   s_prefs.putString("push_token", s_token);
   s_prefs.end();
 }
@@ -135,11 +167,17 @@ static void closeConn(void) {
   s_connected = false;
 }
 
-static void scheduleReconnect(bool browseNext) {
+static bool hasFixedTarget(void) { return s_fixedIp[0] != '\0'; }
+
+static void scheduleReconnect(bool allowBrowse) {
   closeConn();
-  if (browseNext && s_manualIp[0] == '\0') {
+#if PETMONITOR_MDNS_FALLBACK
+  if (allowBrowse && !hasFixedTarget()) {
     s_forceBrowse = true;
   }
+#else
+  (void)allowBrowse;
+#endif
   s_nextConnectMs = millis() + s_backoffMs;
   if (s_backoffMs < kBackoffMaxMs) {
     s_backoffMs *= 2;
@@ -169,9 +207,11 @@ static bool writeChunk(const char *data, size_t len) {
   return true;
 }
 
-// Browse _petmonitor._tcp — no DNS / no petmonitor.local resolution.
+#if PETMONITOR_MDNS_FALLBACK
+// Local Docker only — prod uses a fixed LAN IP.
 static bool browsePetmonitor(void) {
-  Serial.printf("radar_push: browse _%s._%s …\n", kService, kProto);
+  Serial.printf("radar_push: browse _%s._%s (local fallback)…\n", kService,
+                kProto);
   const int n = MDNS.queryService(kService, kProto);
   if (n <= 0) {
     Serial.println("radar_push: no _petmonitor._tcp services");
@@ -190,7 +230,7 @@ static bool browsePetmonitor(void) {
     }
   }
   if (chosen < 0) {
-    chosen = 0; // fall back to first result
+    chosen = 0;
   }
 
   IPAddress addr = MDNS.address(chosen);
@@ -210,23 +250,28 @@ static bool browsePetmonitor(void) {
                 s_ip[2], s_ip[3], (unsigned)s_port);
   return true;
 }
+#endif
 
 static bool ensureTarget(void) {
-  if (s_manualIp[0] != '\0') {
-    if (!s_ip.fromString(s_manualIp)) {
+  if (hasFixedTarget()) {
+    if (!s_ip.fromString(s_fixedIp)) {
       return false;
     }
-    s_port = (s_manualPort != 0) ? s_manualPort : kDefaultPort;
+    s_port = (s_fixedPort != 0) ? s_fixedPort : kDefaultPort;
     s_haveTarget = true;
     return true;
   }
 
+#if PETMONITOR_MDNS_FALLBACK
   if (s_forceBrowse || !s_haveTarget) {
     return browsePetmonitor();
   }
-
-  // Prefer cached IP:port first; caller re-browses on connect failure.
   return s_haveTarget;
+#else
+  Serial.println("radar_push: no fixed backend IP — set backend_url= or "
+                 "PETMONITOR_BACKEND_IP");
+  return false;
+#endif
 }
 
 static bool openConn(void) {
@@ -241,13 +286,15 @@ static bool openConn(void) {
   s_client.setTimeout(5);
   Serial.printf("radar_push: connect %u.%u.%u.%u:%u%s\n", s_ip[0], s_ip[1],
                 s_ip[2], s_ip[3], (unsigned)s_port,
-                s_fromCache ? " (cache)" : "");
+                hasFixedTarget() ? " (fixed)" : (s_fromCache ? " (cache)" : ""));
   if (!s_client.connect(s_ip, s_port)) {
     Serial.println("radar_push: connect failed");
-    if (s_manualIp[0] == '\0') {
+#if PETMONITOR_MDNS_FALLBACK
+    if (!hasFixedTarget()) {
       s_forceBrowse = true;
       s_haveTarget = false;
     }
+#endif
     return false;
   }
 
@@ -268,9 +315,8 @@ static bool openConn(void) {
     return false;
   }
   if (s_token[0] != '\0') {
-    const int m =
-        snprintf(req + n, sizeof(req) - (size_t)n,
-                 "X-Petmonitor-Token: %s\r\n", s_token);
+    const int m = snprintf(req + n, sizeof(req) - (size_t)n,
+                           "X-Petcam-Token: %s\r\n", s_token);
     if (m <= 0 || n + m >= (int)sizeof(req)) {
       closeConn();
       return false;
@@ -295,7 +341,9 @@ static bool openConn(void) {
   s_fromCache = false;
   s_backoffMs = kBackoffMinMs;
   s_nextPushMs = 0;
-  saveCacheToNvs();
+  if (!hasFixedTarget()) {
+    saveCacheToNvs();
+  }
   Serial.println("radar_push: ingest stream open");
   return true;
 }
@@ -327,20 +375,49 @@ void radarPushBegin(void) {
   s_connected = false;
   s_nextConnectMs = 0;
   s_backoffMs = kBackoffMinMs;
+#if PETMONITOR_MDNS_FALLBACK
   s_forceBrowse = !s_haveTarget;
-  Serial.println("radar_push: ready (_petmonitor._tcp browse / NVS cache)");
+#else
+  s_forceBrowse = false;
+#endif
+  if (hasFixedTarget()) {
+    Serial.printf("radar_push: ready → fixed %s:%u\n", s_fixedIp,
+                  (unsigned)s_fixedPort);
+  } else {
+#if PETMONITOR_MDNS_FALLBACK
+    Serial.println("radar_push: ready → mDNS fallback (set backend_url= for prod)");
+#else
+    Serial.println("radar_push: ready → waiting for backend_url= / PETMONITOR_BACKEND_IP");
+#endif
+  }
 }
 
 void radarPushSetBackendUrl(const char *url) {
-  // Last-resort override: http://A.B.C.D[:port] only (no hostnames / .local).
-  s_manualIp[0] = '\0';
-  s_manualPort = 0;
+  s_fixedIp[0] = '\0';
+  s_fixedPort = 0;
   if (url == nullptr || url[0] == '\0') {
-    saveManualToNvs();
-    s_haveTarget = false;
-    s_forceBrowse = true;
-    scheduleReconnect(true);
-    Serial.println("radar_push: manual cleared → browse");
+    if (s_prefs.begin(kNvsNs, false)) {
+      s_prefs.remove("manual_ip");
+      s_prefs.remove("manual_port");
+      s_prefs.end();
+    }
+    if (applyCompileTimeFixed()) {
+      Serial.printf("radar_push: cleared NVS → build fixed %s:%u\n", s_fixedIp,
+                    (unsigned)s_port);
+      scheduleReconnect(false);
+    } else {
+      s_haveTarget = false;
+#if PETMONITOR_MDNS_FALLBACK
+      s_forceBrowse = true;
+      scheduleReconnect(true);
+      Serial.println("radar_push: fixed cleared → mDNS fallback");
+#else
+      scheduleReconnect(false);
+      Serial.println("radar_push: fixed cleared — set backend_url=");
+#endif
+    }
+    s_backoffMs = kBackoffMinMs;
+    s_nextConnectMs = 0;
     return;
   }
 
@@ -369,31 +446,22 @@ void radarPushSetBackendUrl(const char *url) {
     hostLen = strlen(p);
   }
   if (hostLen == 0 || hostLen >= sizeof(host)) {
-    Serial.println("radar_push: bad manual url");
+    Serial.println("radar_push: bad backend url");
     return;
   }
   memcpy(host, p, hostLen);
   host[hostLen] = '\0';
 
-  IPAddress ip;
-  if (!ip.fromString(host)) {
-    Serial.println("radar_push: manual url must be dotted IPv4 (no DNS)");
+  if (!applyFixedIp(host, port)) {
+    Serial.println("radar_push: backend url must be dotted IPv4 (no DNS)");
     return;
   }
 
-  snprintf(s_manualIp, sizeof(s_manualIp), "%u.%u.%u.%u", ip[0], ip[1], ip[2],
-           ip[3]);
-  s_manualPort = port;
-  s_ip = ip;
-  s_port = port;
-  s_haveTarget = true;
-  s_fromCache = false;
-  s_forceBrowse = false;
-  saveManualToNvs();
+  saveFixedToNvs();
   scheduleReconnect(false);
   s_backoffMs = kBackoffMinMs;
   s_nextConnectMs = 0;
-  Serial.printf("radar_push: manual override %s:%u\n", s_manualIp,
+  Serial.printf("radar_push: fixed override %s:%u\n", s_fixedIp,
                 (unsigned)s_port);
 }
 
@@ -416,12 +484,11 @@ void radarPushSetToken(const char *token) {
 }
 
 void radarPushClear(void) {
-  s_manualIp[0] = '\0';
-  s_manualPort = 0;
+  s_fixedIp[0] = '\0';
+  s_fixedPort = 0;
   s_token[0] = '\0';
   s_haveTarget = false;
   s_fromCache = false;
-  s_forceBrowse = true;
   if (s_prefs.begin(kNvsNs, false)) {
     s_prefs.clear();
     s_prefs.end();
@@ -429,7 +496,21 @@ void radarPushClear(void) {
   closeConn();
   s_backoffMs = kBackoffMinMs;
   s_nextConnectMs = 0;
-  Serial.println("radar_push: cleared → will browse _petmonitor._tcp");
+
+  if (applyCompileTimeFixed()) {
+    Serial.printf("radar_push: cleared → build fixed %s:%u\n", s_fixedIp,
+                  (unsigned)s_port);
+    scheduleReconnect(false);
+    return;
+  }
+
+#if PETMONITOR_MDNS_FALLBACK
+  s_forceBrowse = true;
+  Serial.println("radar_push: cleared → mDNS fallback");
+#else
+  s_forceBrowse = false;
+  Serial.println("radar_push: cleared — set backend_url=");
+#endif
 }
 
 void radarPushPoll(void) {

@@ -70,10 +70,10 @@ These four sit together on the right header, just below RX: **1, 2, 42, 41**. Ne
 
 Push switch on the same right header as the amp:
 
-| Signal | Wiring |
-| ------ | ------ |
+| Signal     | Wiring                      |
+| ---------- | --------------------------- |
 | **GPIO40** | one side of the push switch |
-| **GND** | other side |
+| **GND**    | other side                  |
 
 Internal pull-up (`INPUT_PULLUP`); no external resistor. **Press** interrupts and permanently cancels the current `/sound.mp3` session (amp off, play task ends). **Release does not resume** — start again with `play` or `POST /api/play`. Do not use GPIO **35 / 36 / 37** (PSRAM).
 
@@ -88,7 +88,7 @@ data/sound.mp3
 On the board that path is `/sound.mp3`. Replacing the clip does not rebuild the firmware:
 
 ```bash
-./scripts/flash.sh mp3
+./scripts/flash.sh dev mp3
 ```
 
 Mono MP3, 64 kbps, 22050 or 44100 Hz. Stereo is downmixed into the left I2S word. Keep the filename `sound.mp3`. Each `play` repeats the clip **5 times**.
@@ -135,11 +135,11 @@ Next.js / mobile talk to FastAPI only. Video is still pulled from the ESP; radar
 
 ```
 ESP (petmonitor.local)
-  ├─ GET :81/stream              ← FastAPI pulls HD MJPEG
-  ├─ GET /api/live               ← optional local poll
-  └─ POST {backend}/api/radar/ingest  → SSE-framed radar push (~4 Hz)
+  ├─ GET :81/stream                         ← FastAPI pulls HD MJPEG
+  ├─ GET /api/live                          ← optional local poll
+  └─ POST http://<backend-lan-ip>:8120/api/radar/ingest  → radar (~4 Hz)
          ↓
-FastAPI
+FastAPI (:8120 on LAN; Cloudflare Tunnel for the site)
   ├─ save on  → video file + radar log (each row stamped with receive ts)
   └─ relay    → /stream + /api/live[/sse] to Next.js / app
 ```
@@ -154,22 +154,27 @@ FastAPI
 
 ### Radar push — `POST {backend}/api/radar/ingest`
 
-**Plug-and-play:** after Wi‑Fi setup, the board browses mDNS `_petmonitor._tcp` (instance `petmonitor`), caches IP:port in NVS, and POSTs to `/api/radar/ingest`. No serial URL needed.
+Fixed FastAPI LAN IP is selected at **build time** (`dev` vs `prod`). Same pattern as backend `PETCAM_BASE_URL` for video.
 
-| Field    | Value                 |
-| -------- | --------------------- |
-| Type     | `_petmonitor._tcp`    |
-| Instance | `petmonitor`          |
-| Port     | `8120` (from service) |
-| Path     | `/api/radar/ingest`   |
+| Mode | Env | Bake-in target |
+| ---- | --- | -------------- |
+| **dev** | `app_s3_dev` | `http://192.168.45.106:8120` (mDNS fallback on) |
+| **prod** | `app_s3_prod` | `http://192.168.45.131:8120` (mDNS off) |
 
-Boot order: try NVS cache → on fail, browse again. Push failures re-browse and refresh NVS.
-
-Optional last-resort override (USB serial, dotted IPv4 only — no DNS / `.local`):
+Runtime override over USB (NVS, wins over bake-in):
 
 ```
-backend_url=http://192.168.45.10:8120
+backend_url=http://192.168.45.106:8120
 push_token=
+```
+
+Path is always `/api/radar/ingest` on port **8120**. Dotted IPv4 only — no DNS / `.local` / public hostname.
+
+Priority: NVS `backend_url=` → compile-time `PETMONITOR_BACKEND_IP` → (dev only) mDNS `_petmonitor._tcp` when `PETMONITOR_MDNS_FALLBACK=1`.
+
+Clear NVS override/cache with `backend_clear` (falls back to the bake-in IP, or mDNS on a **dev** build with empty bake-in).
+
+```
 backend_clear
 ```
 
@@ -236,9 +241,9 @@ USB commands:
 - **`wifi_ssid=...`** / **`wifi_pass=...`** — save STA credentials (NVS) and connect
 - **`wifi_clear`** — erase saved SSID/password
 - **`radar_check`** — probes UART pins (URX=GPIO21 / UTX=GPIO47), loopback, raw hex dump
-- **`backend_url=http://A.B.C.D:8120`** — last-resort IPv4 override (no DNS)
-- **`push_token=...`** — optional ingest token (NVS)
-- **`backend_clear`** — erase override/cache → browse again
+- **`backend_url=http://A.B.C.D:8120`** — fixed FastAPI LAN IP (NVS; overrides bake-in)
+- **`push_token=...`** — optional ingest token (NVS, `X-Petcam-Token`)
+- **`backend_clear`** — erase NVS URL/cache → compile-time IP or mDNS fallback
 - **`play`** — play `/sound.mp3` from LittleFS (5×)
 - **`stop`** — cancel in-progress play (same as GPIO40 button; no resume)
 - **`vol=0..100`** / **`vol`** — set or print software volume (NVS)
@@ -247,19 +252,20 @@ USB commands:
 
 ```bash
 brew install platformio   # once
-./scripts/build.sh        # compile
-./scripts/flash.sh        # compile + upload firmware
-./scripts/flash.sh mp3    # firmware + data/sound.mp3 (LittleFS)
-./scripts/monitor.sh      # flash + serial monitor
+./scripts/build.sh dev        # compile (→ 192.168.45.106:8120)
+./scripts/build.sh prod       # compile (→ 192.168.45.131:8120)
+./scripts/flash.sh dev        # compile + upload firmware
+./scripts/flash.sh prod mp3   # firmware + data/sound.mp3 (LittleFS)
+./scripts/monitor.sh dev      # flash + serial monitor
 ```
 
 Or:
 
 ```bash
-pio run -e app_s3
-pio run -e app_s3 -t upload
-pio run -e app_s3 -t uploadfs   # same LittleFS upload as ./scripts/flash.sh mp3
-pio device monitor -e app_s3
+pio run -e app_s3_dev
+pio run -e app_s3_prod -t upload
+pio run -e app_s3_dev -t uploadfs   # same LittleFS upload as ./scripts/flash.sh dev mp3
+pio device monitor -e app_s3_dev
 ```
 
 ## Project layout
@@ -272,6 +278,7 @@ src/radar_sensor.*                LD1125H UART + NVS timing
 src/radar_push.*                  SSE chunked POST ingest to FastAPI
 src/speaker.*                     MP3 → MAX98357A (/sound.mp3 on LittleFS, 5×)
 src/wifi_http.*                   STA + mDNS + /api/live + :81/stream
+include/backend_config.h          fixed backend IP / port / mDNS fallback flags
 data/sound.mp3                   clip uploaded with uploadfs (LittleFS)
 scripts/                          build / flash / monitor
 ```

@@ -1,12 +1,25 @@
 #!/usr/bin/env bash
 # Flash firmware, then open serial monitor.
-# Usage: ./scripts/monitor.sh [mp3]
+# Usage: ./scripts/monitor.sh dev|prod [mp3]
 #   mp3   also upload data/ (passed through to flash.sh)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-ENV="app_s3"
+usage() {
+  echo "Usage: ./scripts/monitor.sh dev|prod [mp3]" >&2
+  exit 1
+}
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  usage
+fi
+
+case "$1" in
+  dev) ENV="app_s3_dev" ;;
+  prod) ENV="app_s3_prod" ;;
+  *) usage ;;
+esac
 
 "$ROOT/scripts/flash.sh" "$@"
 

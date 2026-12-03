@@ -1,25 +1,31 @@
 #!/usr/bin/env bash
 # Compile, then upload only if compile succeeds.
-# Usage: ./scripts/flash.sh [mp3]
+# Usage: ./scripts/flash.sh dev|prod [mp3]
 #   mp3   also upload data/ (LittleFS), including sound.mp3
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-ENV="app_s3"
-UPLOAD_MP3=0
-
-if [[ $# -gt 1 ]]; then
-  echo "Usage: ./scripts/flash.sh [mp3]" >&2
+usage() {
+  echo "Usage: ./scripts/flash.sh dev|prod [mp3]" >&2
   exit 1
+}
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  usage
 fi
-if [[ $# -eq 1 ]]; then
-  case "$1" in
+
+case "$1" in
+  dev) ENV="app_s3_dev" ;;
+  prod) ENV="app_s3_prod" ;;
+  *) usage ;;
+esac
+
+UPLOAD_MP3=0
+if [[ $# -eq 2 ]]; then
+  case "$2" in
     mp3|--mp3) UPLOAD_MP3=1 ;;
-    *)
-      echo "Usage: ./scripts/flash.sh [mp3]" >&2
-      exit 1
-      ;;
+    *) usage ;;
   esac
 fi
 
@@ -34,7 +40,7 @@ resolve_usbmodem_port() {
   printf '%s\n' "${ports[0]}"
 }
 
-echo "==> Env: $ENV"
+echo "==> Mode: $1  env: $ENV"
 echo "==> Compiling..."
 if ! pio run -e "$ENV"; then
   echo "==> Compile failed — skip upload." >&2
