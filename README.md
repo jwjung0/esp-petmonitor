@@ -22,7 +22,8 @@ ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + **HLK-LD1125H** 24 GHz radar
 | MAX98357A          | 1   | 1,350      |
 | 1609 8 Ω 1 W       | 1   | 410        |
 | **Total**          |     | **29,810** |
-
+curl -sS -m 5 -D - -o /dev/null \
+  "http://192.168.45.131:8120/stream?access_token=PASTE_TOKEN"
 ### Camera pins (board FPC)
 
 Standard ESP32-S3-N16R8 CAM map:
@@ -147,8 +148,7 @@ FastAPI (:8120 on LAN; Cloudflare Tunnel for the site)
 ### Video — `GET http://petmonitor.local:81/stream`
 
 - `multipart/x-mixed-replace` JPEG parts
-- About **8 FPS**, **1280×720**, often 80–200 KB each
-- Response header `X-Framerate: 8`
+- **1280×720**, often 80–200 KB each; board ceiling **30 FPS** (`X-Framerate: 30`), delivered rate depends on Wi‑Fi
 - Hold the connection open; reconnect when it drops
 - Frames leave the board only while a client is reading this URL
 

@@ -41,6 +41,10 @@ static void applySensorTweaks(framesize_t frame_size) {
     return;
   }
   s->set_framesize(s, frame_size);
+  // Rewrite JPEG Q tables after framesize/PLL change.
+  if (s->set_quality != nullptr) {
+    s->set_quality(s, 12);
+  }
   // OV3660 is often flipped / saturated out of the box.
   if (s->id.PID == OV3660_PID) {
     s->set_vflip(s, 1);
@@ -79,7 +83,7 @@ static bool initCamera(pixformat_t pix, framesize_t frame_size) {
   config.pin_sccb_scl = CAM_PIN_SIOC;
   config.pin_pwdn = CAM_PIN_PWDN;
   config.pin_reset = CAM_PIN_RESET;
-  config.xclk_freq_hz = 20000000;
+  config.xclk_freq_hz = 16000000; // 24 MHz slips PCLK into PSRAM on HD JPEG
   config.frame_size = frame_size;
   config.pixel_format = pix;
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
@@ -89,8 +93,8 @@ static bool initCamera(pixformat_t pix, framesize_t frame_size) {
   config.fb_count = 2;
 
   if (psramFound()) {
-    config.jpeg_quality = 8;
-    config.fb_count = 2;
+    config.jpeg_quality = 12;
+    config.fb_count = 3;
     config.grab_mode = CAMERA_GRAB_LATEST;
   } else {
     Serial.println("PSRAM not found — camera may fail on N16R8");
