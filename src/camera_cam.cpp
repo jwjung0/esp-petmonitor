@@ -35,7 +35,7 @@ void cameraCamFbReturn(camera_fb_t *fb) {
   }
 }
 
-static void applySensorTweaks(framesize_t frame_size) {
+static void applySensorTweaks(framesize_t frame_size, int jpeg_quality) {
   sensor_t *s = esp_camera_sensor_get();
   if (s == nullptr) {
     return;
@@ -43,16 +43,28 @@ static void applySensorTweaks(framesize_t frame_size) {
   s->set_framesize(s, frame_size);
   // Rewrite JPEG Q tables after framesize/PLL change.
   if (s->set_quality != nullptr) {
-    s->set_quality(s, 12);
+    s->set_quality(s, jpeg_quality);
   }
   // OV3660 is often flipped / saturated out of the box.
   if (s->id.PID == OV3660_PID) {
     s->set_vflip(s, 1);
-    s->set_brightness(s, 1);
     s->set_saturation(s, -2);
     // Keep AEC/AGC on (brightness). Fix rolling LED/AC bands (KR 60 Hz):
     // 0x3A00[5]=band on, [4]=0 forbids <1/120s exposure (default less-1-band
     // causes moving brightness stripes under PWM LEDs), [2]=night off.
+    s->set_brightness(s, 1);
+    s->set_contrast(s, 1);
+    s->set_sharpness(s, 1);
+    s->set_ae_level(s, 0); // Bump to 1 only if the scene is too dark
+
+    // Cap max analog/digital gain to cut low-light grain (2 = 8x max gain)
+    // s->set_gainceiling(s, (gainceiling_t)2);
+
+    // Enable optical/pixel corrections for cleaner edges and less noise
+    s->set_lenc(s, 1);
+    s->set_bpc(s, 1);
+    s->set_wpc(s, 1);
+
     if (s->set_reg != nullptr) {
       s->set_reg(s, 0x3A00, 0x34, 0x20);
       // Manual band = 60 Hz (0x3C01[7]=1, 0x3C00[2]=0 → not 50 Hz).
@@ -93,7 +105,7 @@ static bool initCamera(pixformat_t pix, framesize_t frame_size) {
   config.fb_count = 2;
 
   if (psramFound()) {
-    config.jpeg_quality = 12;
+    config.jpeg_quality = 6;
     config.fb_count = 3;
     config.grab_mode = CAMERA_GRAB_LATEST;
   } else {
@@ -112,7 +124,7 @@ static bool initCamera(pixformat_t pix, framesize_t frame_size) {
     return false;
   }
 
-  applySensorTweaks(config.frame_size);
+  applySensorTweaks(config.frame_size, config.jpeg_quality);
   return true;
 }
 
