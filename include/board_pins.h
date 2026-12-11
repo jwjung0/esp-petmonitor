@@ -1,4 +1,4 @@
-// ESP32-S3-N16R8 CAM + HLK-LD1125H + MAX98357A pin map.
+// ESP32-S3-N16R8 CAM + HLK-LD2410C + MAX98357A pin map.
 #pragma once
 
 // ---- Forbidden / reserved ----
@@ -30,10 +30,13 @@
 
 // Silk URX=IO14 / RTX=IO15 conflict with camera (PCLK=13, XCLK=15).
 // Header order …48, 47, 21… — keep UTX=47, URX=21 (skip 48 = WS2812).
+// Both radars share these pins (swap module when changing type in UI).
+// HLK-LD2410C: 256000 8N1. HLK-LD1125H: 115200 8N1. VCC=5V.
 #define PIN_RADAR_RX 21 // ESP URX <- radar TX
 #define PIN_RADAR_TX 47 // ESP UTX -> radar RX
 
-#define RADAR_UART_BAUD 115200
+#define RADAR_UART_BAUD 256000
+#define RADAR_LD1125H_BAUD 115200
 
 // MAX98357A I2S. Right header, just below RX, top to bottom: 1, 2, 42, 41.
 // GPIO14 is the opposite rail. GPIO2 is the onboard LED — SD, so it stays

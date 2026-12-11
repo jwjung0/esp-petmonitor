@@ -1,14 +1,15 @@
 # esp-petmonitor
 
-ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + **HLK-LD1125H** 24 GHz radar (MOV/OCC presence / breathing proxy). Wi‑Fi STA credentials live in NVS (set over USB serial). FastAPI pulls MJPEG video; the board **pushes** radar over an SSE-framed ingest stream. PlatformIO + Arduino framework; board setup matches `esp-autoDriving` (N16R8 OPI PSRAM); radar UART parse matches `esp-radarsensor`.
+ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + selectable 24 GHz mmWave radar (**HLK-LD1125H** default, or **HLK-LD2410C**). Wi‑Fi STA credentials live in NVS (set over USB serial). Local radar setup UI at **`/web`** with a titlebar device selector. FastAPI radar ingest is deferred. PlatformIO + Arduino framework; board setup matches `esp-autoDriving` (N16R8 OPI PSRAM).
 
 ## Hardware
 
 | Part                 | Role                                      |
 | -------------------- | ----------------------------------------- |
-| ESP32-S3-N16R8 CAM   | MCU + Wi‑Fi (setup AP → STA) + camera FPC |
+| ESP32-S3-N16R8 CAM   | MCU + Wi‑Fi (STA) + camera FPC            |
 | OV3660 (120deg 75MM) | Camera module (board connector)           |
-| HLK-LD1125H          | 24 GHz presence / micro-motion radar      |
+| HLK-LD1125H          | 24 GHz presence radar (mov/occ + distance)|
+| HLK-LD2410C          | Alternate: gate energy / sensitivity      |
 | MAX98357A            | I2S class-D speaker amp                   |
 | 1609 8 Ω 1 W         | Speaker                                   |
 
@@ -18,12 +19,15 @@ ESP32-S3 pet camera firmware: **OV3660** HD MJPEG + **HLK-LD1125H** 24 GHz radar
 | ------------------ | --- | ---------- |
 | ESP32-S3 N16R8 CAM | 1   | 6,150      |
 | OV3660             | 1   | 7,900      |
-| HLK-LD1125H        | 1   | 14,000     |
+| HLK-LD1125H        | 1   | (update)   |
+| HLK-LD2410C        | 1   | 6,300      |
 | MAX98357A          | 1   | 1,350      |
 | 1609 8 Ω 1 W       | 1   | 410        |
-| **Total**          |     | **29,810** |
+| **Total**          |     | **22,110** |
+
 curl -sS -m 5 -D - -o /dev/null \
-  "http://192.168.45.131:8120/stream?access_token=PASTE_TOKEN"
+ "http://192.168.45.131:8120/stream?access_token=PASTE_TOKEN"
+
 ### Camera pins (board FPC)
 
 Standard ESP32-S3-N16R8 CAM map:
@@ -40,14 +44,21 @@ Do **not** use GPIO **35 / 36 / 37** (PSRAM), **19 / 20** (USB), or camera pins 
 
 ### Radar wiring
 
-| LD1125H | ESP32-S3                  |
-| ------- | ------------------------- |
-| VCC     | 5V / VIN                  |
-| GND     | GND                       |
-| TX      | **GPIO21** (ESP RX / URX) |
-| RX      | **GPIO47** (ESP TX / UTX) |
+Both modules share the same pins (swap the hardware when changing type in `/web`):
 
-UART: **115200 8N1**. Mount the module a few cm from the Wi‑Fi antenna to reduce false triggers. Do **not** use GPIO48 for UART — it is the onboard WS2812 (bright white when driven).
+| Radar TX/RX | ESP32-S3                  |
+| ----------- | ------------------------- |
+| VCC         | 5V / VIN                  |
+| GND         | GND                       |
+| TX          | **GPIO21** (ESP RX / URX) |
+| RX          | **GPIO47** (ESP TX / UTX) |
+
+| Module     | UART baud |
+| ---------- | --------- |
+| LD1125H    | **115200** 8N1 (default device) |
+| LD2410C    | **256000** 8N1 |
+
+Mount the module a few cm from the Wi‑Fi antenna to reduce false triggers. Do **not** use GPIO48 for UART — it is the onboard WS2812 (bright white when driven). Baud is set automatically when you switch device type.
 
 ### Speaker wiring (MAX98357A)
 
@@ -122,28 +133,83 @@ wifi_pass=YourPassword
 ```
 
 3. Serial prints the DHCP address when connected. Also:
+   - Radar setup UI: **http://petmonitor.local/web**
    - Stream: **http://petmonitor.local:81/stream**
-   - Radar (local): **http://petmonitor.local/api/live**
+   - Radar JSON: **http://petmonitor.local/api/radar**
    - Snapshot: **http://petmonitor.local/capture**
 
 Clear saved Wi‑Fi: `wifi_clear`.
 
 Camera boots in **JPEG HD 1280×720** with dog detection **off**. Detection remains available via `POST /api/detect?on=1` (switches to RGB565 QVGA).
 
-## FastAPI contract (video pull + radar push)
+## Local radar setup
 
-Next.js / mobile talk to FastAPI only. Video is still pulled from the ESP; radar is pushed by the ESP.
+**http://petmonitor.local/web** is a chooser. Each button opens a dedicated page (NVS stores active type and re-inits UART baud):
+
+- **LD1125H:** **http://petmonitor.local/web/ld1125h.html**
+- **LD2410C:** **http://petmonitor.local/web/ld2410c.html**
 
 ```
 ESP (petmonitor.local)
-  ├─ GET :81/stream                         ← FastAPI pulls HD MJPEG
-  ├─ GET /api/live                          ← optional local poll
-  └─ POST http://<backend-lan-ip>:8120/api/radar/ingest  → radar (~4 Hz)
-         ↓
-FastAPI (:8120 on LAN; Cloudflare Tunnel for the site)
-  ├─ save on  → video file + radar log (each row stamped with receive ts)
-  └─ relay    → /stream + /api/live[/sse] to Next.js / app
+  ├─ GET /web                         ← radar chooser (web/index.html)
+  ├─ GET /web/ld1125h.html            ← LD1125H UI
+  ├─ GET /web/ld2410c.html            ← LD2410C UI
+  ├─ GET /api/radar                   ← JSON snapshot (active device)
+  ├─ GET|POST /api/radar/device       ← {"type":"ld1125h"|"ld2410c"}
+  ├─ GET|POST /api/radar/config       ← device-specific params
+  ├─ POST /api/radar/noise            ← LD2410C only
+  ├─ live SSE :82/                    ← ~10 Hz EventSource
+  └─ GET :81/stream                   ← camera MJPEG (unchanged; not on /web)
 ```
+
+### LD1125H page
+
+Live (mov / occ / none + distance + optional signal), Distance (~120 s) chart, Config, Record. No gate-energy panel.
+
+Module config (ASCII UART): **`rmax`**, **`mth1`/`mth2`/`mth3`** (higher = less sensitive; range bands 0–2.8 / 2.8–8 / >8 m), **`test_mode`** (adds `str` signal strength), **`save`**. ESP-local hold timers: **`clear_s`**, **`mov_s`** (NVS).
+
+Live JSON sample:
+
+```json
+{
+  "ok": true,
+  "device": "ld1125h",
+  "age_ms": 120,
+  "mode": 2,
+  "status_name": "occ",
+  "distance_m": 1.25,
+  "str": 42.0,
+  "test_mode": true,
+  "wifi_rssi": -55
+}
+```
+
+### LD2410C page
+
+Live, Gate energy, Distance, Config (gates / sensitivity / resolution / noise cal), Record — unchanged from before.
+
+```json
+{
+  "ok": true,
+  "device": "ld2410c",
+  "age_ms": 40,
+  "status": 2,
+  "status_name": "stationary",
+  "moving_cm": 0,
+  "stationary_cm": 40,
+  "detect_cm": 40,
+  "moving_gates": [0, 4, 12, 28, 6, 0, 0, 0, 0],
+  "stationary_gates": [1, 8, 22, 41, 9, 2, 0, 0, 0],
+  "resolution_m": 0.2,
+  "engineering": true
+}
+```
+
+`status`: `0` none, `1` moving, `2` stationary, `3` both (`4..6` = noise-cal). `ok:false` + `status_name:"timeout"` = no UART frame ~3 s.
+
+### FastAPI radar ingest — deferred
+
+`src/radar_push.*` is kept but **not compiled**. Re-hook after a working gate/sensitivity set is found. Video pull from `:81/stream` is unchanged.
 
 ### Video — `GET http://petmonitor.local:81/stream`
 
@@ -151,58 +217,6 @@ FastAPI (:8120 on LAN; Cloudflare Tunnel for the site)
 - **1280×720**, often 80–200 KB each; board ceiling **30 FPS** (`X-Framerate: 30`), delivered rate depends on Wi‑Fi
 - Hold the connection open; reconnect when it drops
 - Frames leave the board only while a client is reading this URL
-
-### Radar push — `POST {backend}/api/radar/ingest`
-
-Fixed FastAPI LAN IP is selected at **build time** (`dev` vs `prod`). Same pattern as backend `PETCAM_BASE_URL` for video.
-
-| Mode | Env | Bake-in target |
-| ---- | --- | -------------- |
-| **dev** | `app_s3_dev` | `http://192.168.45.106:8120` (mDNS fallback on) |
-| **prod** | `app_s3_prod` | `http://192.168.45.131:8120` (mDNS off) |
-
-Runtime override over USB (NVS, wins over bake-in):
-
-```
-backend_url=http://192.168.45.106:8120
-push_token=
-```
-
-Path is always `/api/radar/ingest` on port **8120**. Dotted IPv4 only — no DNS / `.local` / public hostname.
-
-Priority: NVS `backend_url=` → compile-time `PETMONITOR_BACKEND_IP` → (dev only) mDNS `_petmonitor._tcp` when `PETMONITOR_MDNS_FALLBACK=1`.
-
-Clear NVS override/cache with `backend_clear` (falls back to the bake-in IP, or mDNS on a **dev** build with empty bake-in).
-
-```
-backend_clear
-```
-
-When STA is up, the board opens a long-lived chunked POST with `Content-Type: text/event-stream` and writes:
-
-```
-data: occ,0.90,120
-
-```
-
-Same wire fields as local `/api/live` (no `ts` — FastAPI stamps receive time). Reconnects with backoff on failure.
-
-### Radar local — `GET http://petmonitor.local/api/live`
-
-- `Content-Type: text/plain`
-- One line, split on `,`, no spaces, fixed positions:
-
-```
-occ,0.90,120
-```
-
-| Index | Field    | Rule                                                                                   |
-| ----- | -------- | -------------------------------------------------------------------------------------- |
-| 0     | `mode`   | `none`, `mov`, or `occ`. Unknown → treat as `none`.                                    |
-| 1     | `dis`    | meters, always two decimals (`%.2f`). UART distance. Still sent when `mode` is `none`. |
-| 2     | `age_ms` | integer ms since last mov/occ UART line; `0` if never reported.                        |
-
-`mov` ≈ larger motion. `occ` ≈ small motion / presence. `none` ≈ no presence (including after clearance with no new target).
 
 ### Snapshot — `GET http://petmonitor.local/capture`
 
@@ -216,37 +230,22 @@ Plays `/sound.mp3` from LittleFS, **5 times**. Optional `?vol=0..100` sets and s
 
 Software PCM gain **0–100**. `POST` / `GET` with `?vol=50` saves to NVS. Response: `{"ok":true,"vol":50}`.
 
-### Save / relay (backend)
-
-- **Save on:** store feeds separately. Write JPEGs to a video file (MJPEG in MP4 or AVI, 8 fps). Append radar lines to a log. Prefix each stored radar line with UTC ISO-8601 ms receive time (`ts`). Stamp each video frame with its own `ts`. Save off closes both; the next save-on starts a new pair. Align later by `ts`.
-
-Saved radar row example (ESP does not send `ts`):
-
-```
-2026-12-01T03:50:00.123Z,occ,0.90,120
-```
-
-- **Relay:** FastAPI `GET /stream` repeats MJPEG; `GET /api/live` / `GET /api/live/sse` serve stamped radar from the push ingest. Viewers never open `petmonitor.local`.
-
 ## Serial
 
-USB CDC @ 115200. Detection lines:
+USB CDC @ 115200. Radar log lines (rate-limited ~2 Hz):
 
-- `MOV 1.23 m` / `OCC 0.85 m` (rate-limited ~2 Hz)
-
-Type a radar command and press Enter to forward (`get_all`, `rmax=8`, `mth1=60`, `save`, …).
+- `RADAR moving|stationary|none|both mov=…cm/… still=…cm/… det=…`
 
 USB commands:
 
 - **`wifi_ssid=...`** / **`wifi_pass=...`** — save STA credentials (NVS) and connect
 - **`wifi_clear`** — erase saved SSID/password
-- **`radar_check`** — probes UART pins (URX=GPIO21 / UTX=GPIO47), loopback, raw hex dump
-- **`backend_url=http://A.B.C.D:8120`** — fixed FastAPI LAN IP (NVS; overrides bake-in)
-- **`push_token=...`** — optional ingest token (NVS, `X-Petcam-Token`)
-- **`backend_clear`** — erase NVS URL/cache → compile-time IP or mDNS fallback
+- **`radar_check`** — probes active radar UART1 (URX=GPIO21 / UTX=GPIO47), loopback, raw dump
 - **`play`** — play `/sound.mp3` from LittleFS (5×)
 - **`stop`** — cancel in-progress play (same as GPIO40 button; no resume)
 - **`vol=0..100`** / **`vol`** — set or print software volume (NVS)
+
+Radar parameters and device type are configured from **`/web`**.
 
 ## Build / flash
 
@@ -272,13 +271,18 @@ pio device monitor -e app_s3_dev
 
 ```
 include/board_pins.h              camera + radar + amp pins
-src/main.cpp                      boot: Wi‑Fi STA → camera → radar → push
+src/main.cpp                      boot: Wi‑Fi STA → camera → radarSelect
 src/camera_cam.*                  esp_camera (OV3660 JPEG HD default)
-src/radar_sensor.*                LD1125H UART + NVS timing
-src/radar_push.*                  SSE chunked POST ingest to FastAPI
+src/radar_select.*                NVS device type + hot-switch UART driver
+src/radar_ld1125h.*               LD1125H ASCII UART @ 115200 + config JSON
+src/radar_ld2410c.*               LD2410C binary UART @ 256000 + config JSON
+src/radar_push.*                  archived FastAPI ingest (not built)
 src/speaker.*                     MP3 → MAX98357A (/sound.mp3 on LittleFS, 5×)
-src/wifi_http.*                   STA + mDNS + /api/live + :81/stream
+src/wifi_http.*                   STA + mDNS + /web + /api/radar* + :81/stream
+web/index.html                    radar chooser (embedded)
+web/ld2410c.html                  LD2410C radar UI (embedded)
+web/ld1125h.html                  LD1125H radar UI (embedded)
 include/backend_config.h          fixed backend IP / port / mDNS fallback flags
-data/sound.mp3                   clip uploaded with uploadfs (LittleFS)
+data/sound.mp3                    clip uploaded with uploadfs (LittleFS)
 scripts/                          build / flash / monitor
 ```

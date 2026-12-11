@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Petmonitor radar</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1419; --card:#1a2332; --fg:#e7ecf3; --muted:#8b9bb4; --acc:#3d9cf0; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; min-height:100vh; font:14px/1.4 system-ui,sans-serif;
+    background:var(--bg); color:var(--fg);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    padding:24px;
+  }
+  h1 { margin:0 0 8px; font-size:22px; font-weight:600; }
+  p { margin:0 0 28px; color:var(--muted); text-align:center; }
+  .choices {
+    display:grid; gap:16px; width:100%; max-width:420px;
+  }
+  a.choice {
+    display:block; text-decoration:none; color:var(--fg);
+    background:var(--card); border:1px solid #243044; border-radius:12px;
+    padding:20px 22px; transition: border-color .15s ease, background .15s ease;
+  }
+  a.choice:hover { border-color:var(--acc); background:#1e2a3d; }
+  a.choice strong {
+    display:block; font-size:18px; margin-bottom:6px;
+  }
+  a.choice span { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+  <h1>Pet Monitor Radar</h1>
+  <p>Select a radar module</p>
+  <div class="choices">
+    <a class="choice" href="/web/ld1125h.html">
+      <strong>LD1125H</strong>
+      <span>Presence + distance (mov / occ), rmax / mth config</span>
+    </a>
+    <a class="choice" href="/web/ld2410c.html">
+      <strong>LD2410C</strong>
+      <span>Gate energy, sensitivity, noise cal</span>
+    </a>
+  </div>
+</body>
+</html>

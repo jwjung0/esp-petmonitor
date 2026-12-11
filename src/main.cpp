@@ -5,8 +5,7 @@
 #include "board_pins.h"
 #include "camera_cam.h"
 #include "dog_detect.h"
-#include "radar_push.h"
-#include "radar_sensor.h"
+#include "radar_select.h"
 #include "speaker.h"
 #include "wifi_http.h"
 
@@ -33,16 +32,14 @@ void setup() {
   }
 
   // Radar after Wi‑Fi/camera so 5V rail can settle; begin probes UART RX.
-  radarSensorBegin();
-  radarPushBegin();
+  radarSelectBegin();
   statusRgbOff();
 
-  Serial.println("Ready — STA + stream :81 + radar push");
+  Serial.println("Ready — STA + stream :81 + radar /web");
 }
 
 void loop() {
-  radarSensorPoll();
-  radarPushPoll();
+  radarSelectPoll();
   wifiHttpLoop();
 
   // GPIO40 stop button: falling edge cancels play (release does not resume).
@@ -75,19 +72,13 @@ void loop() {
       if (len > 0) {
         line[len] = '\0';
         if (strcmp(line, "radar_check") == 0) {
-          radarSensorCheck();
+          radarSelectCheck();
         } else if (strcmp(line, "wifi_clear") == 0) {
           wifiHttpClearWifi();
         } else if (strncmp(line, "wifi_ssid=", 10) == 0) {
           wifiHttpSetSsid(line + 10);
         } else if (strncmp(line, "wifi_pass=", 10) == 0) {
           wifiHttpSetPass(line + 10);
-        } else if (strcmp(line, "backend_clear") == 0) {
-          radarPushClear();
-        } else if (strncmp(line, "backend_url=", 12) == 0) {
-          radarPushSetBackendUrl(line + 12);
-        } else if (strncmp(line, "push_token=", 11) == 0) {
-          radarPushSetToken(line + 11);
         } else if (strcmp(line, "play") == 0) {
           speakerPlay();
         } else if (strcmp(line, "stop") == 0) {
@@ -97,7 +88,7 @@ void loop() {
         } else if (strcmp(line, "vol") == 0) {
           Serial.printf("vol=%d\n", speakerGetVolume());
         } else {
-          radarSensorSendCmd(line);
+          Serial.printf("unknown cmd: %s\n", line);
         }
         len = 0;
       }

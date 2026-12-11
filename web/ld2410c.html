@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Petmonitor radar (LD2410C)</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1419; --card:#1a2332; --fg:#e7ecf3; --muted:#8b9bb4; --acc:#3d9cf0; --mov:#f0a03d; --still:#3dd68c; --bad:#f07178; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; z-index:20; padding:12px 16px; border-bottom:1px solid #243044; display:flex; flex-wrap:wrap; gap:12px; align-items:center; background:var(--bg); }
+  header h1 { margin:0; font-size:16px; font-weight:600; }
+  header select {
+    background:#121821; border:1px solid #31415c; color:var(--fg);
+    border-radius:6px; padding:6px 10px; font-weight:600; font-size:14px;
+  }
+  header .rssi { margin-left:auto; }
+  .pill { padding:2px 8px; border-radius:999px; background:#243044; color:var(--muted); font-size:12px; }
+  .pill.ok { background:#1e3a2f; color:var(--still); }
+  .pill.bad { background:#3a1e22; color:var(--bad); }
+  .pill.legend { display:inline-flex; align-items:center; gap:6px; }
+  .pill.legend .dot {
+    display:inline-block; width:6px; height:6px; border-radius:50%; flex-shrink:0;
+  }
+  .pill.legend .dot.mov { background:var(--mov); }
+  .pill.legend .dot.still { background:var(--still); }
+  .pill.legend .sep { width:8px; }
+  main { display:grid; gap:16px; padding:16px; max-width:1100px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid #243044; border-radius:10px; padding:14px; }
+  .card h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  .live { display:flex; flex-wrap:nowrap; gap:12px; align-items:stretch; }
+  .live-ind {
+    width:80px; height:80px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    font-size:18px; font-weight:600; text-align:center; padding:8px;
+    margin:0 16px; color:#041018; background:#31415c; flex-shrink:0; align-self:center;
+    transition: background .15s ease;
+  }
+  .live-ind.mov { background:var(--mov); }
+  .live-ind.still { background:var(--still); }
+  .live-ind.none, .live-ind.timeout, .live-ind.unknown { background:#31415c; color:var(--muted); }
+  .live-meta { display:flex; flex:1; gap:8px; min-width:0; align-items:stretch; }
+  .live-meta .stat {
+    flex:1; min-width:0; display:flex; flex-direction:column;
+    justify-content:center; align-items:center; text-align:center;
+  }
+  .stat { background:#121821; border-radius:8px; padding:8px 10px; }
+  .stat .k { color:var(--muted); font-size:11px; }
+  .stat .v {
+    font-size:clamp(14px, 4.5vw, 28px); font-weight:600;
+    width:100%; text-align:center; line-height:1.2;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .bars { display:grid; gap:10px; }
+  .bar-row { display:grid; grid-template-columns:72px 1fr; gap:8px; align-items:end; }
+  .bar-row .label { color:var(--muted); font-size:12px; padding-bottom:4px; }
+  .bar-row.gate-nums { align-items:center; margin-top:4px; }
+  .bar-row.gate-nums .gates { height:auto; }
+  .bar-row.gate-nums .gn {
+    text-align:center; font-size:11px; color:var(--muted); font-weight:600;
+    line-height:1.25;
+  }
+  .bar-row.gate-nums .gn .gi {
+    display:inline-flex; align-items:center; justify-content:center;
+    width:22px; height:22px; border-radius:50%;
+    border:1px solid #31415c; background:#121821;
+    font-size:14px; font-weight:500; color:var(--muted); line-height:1;
+  }
+  .bar-row.gate-nums .gn .gd {
+    display:block; font-size:11px; font-weight:400; opacity:.85; margin-top:4px;
+  }
+  .gates { display:grid; grid-template-columns:repeat(9,1fr); gap:4px; height:100px; align-items:stretch; }
+  .gate-col { position:relative; height:100%; background:#121821; border-radius:4px; overflow:visible; }
+  .gate-col .e { position:absolute; bottom:100%; left:0; right:0; text-align:center; font-size:10px; color:var(--muted); }
+  .gate-col .fill { position:absolute; left:0; right:0; bottom:0; min-height:2px; border-radius:0 0 4px 4px; }
+  .gate-col .fill.mov { background:linear-gradient(180deg,var(--mov),#6a4a1a); }
+  .gate-col .fill.still { background:linear-gradient(180deg,var(--still),#1a5a3a); }
+  .gate-col .cfg {
+    position:absolute; left:0; right:0; transform:translateY(50%);
+    text-align:center; font-size:10px; font-weight:600;
+    color:rgba(255,255,255,0.8); line-height:1; pointer-events:none; z-index:1;
+    border-top:1px solid rgba(255,255,255,0.8);
+    padding-top:1px;
+  }
+  canvas#trace { width:100%; height:230px; background:#121821; border-radius:8px; display:block; }
+  canvas#statusHist { width:100%; height:30px; background:#121821; border-radius:8px; display:block; margin-top:8px; }
+  .chart-label { color:var(--muted); font-size:11px; margin:8px 0 4px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  label { color:var(--muted); font-size:12px; }
+  input[type=number], select { background:#121821; border:1px solid #31415c; color:var(--fg); border-radius:6px; padding:6px 8px; width:72px; }
+  input.wide { width:100%; }
+  button { background:var(--acc); color:#041018; border:0; border-radius:6px; padding:8px 12px; font-weight:600; cursor:pointer; }
+  button.secondary { background:#31415c; color:var(--fg); }
+  button.warn { background:#a86b20; color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .sens-grid {
+    display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:10px;
+  }
+  @media (max-width:720px) { .sens-grid { grid-template-columns:1fr; } }
+  .sens-col h3 {
+    margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.04em;
+    color:var(--muted); font-weight:600;
+  }
+  .sens-col.mov h3 { color:var(--mov); }
+  .sens-col.still h3 { color:var(--still); }
+  .sens-row {
+    display:grid; grid-template-columns:52px 52px 1fr; gap:8px;
+    align-items:center; margin-bottom:6px;
+  }
+  .sens-row .g { color:var(--muted); font-size:12px; }
+  .sens-row input[type=number] { width:52px; }
+  .sens-row input[type=range] {
+    width:100%; accent-color:var(--acc); height:28px; cursor:pointer;
+  }
+  .sens-col.mov .sens-row input[type=range] { accent-color:var(--mov); }
+  .sens-col.still .sens-row input[type=range] { accent-color:var(--still); }
+  .msg { min-height:1.2em; color:var(--muted); font-size:12px; }
+  .msg.err { color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <a href="/web" class="pill" style="text-decoration:none">← Radar</a>
+  <h1>LD2410C radar</h1>
+  <span id="link" class="pill bad">connecting</span>
+  <span class="pill rssi" id="rssi">RSSI —</span>
+</header>
+<main>
+  <section class="card">
+    <h2>Live</h2>
+    <div class="live">
+      <div id="liveInd" class="live-ind none">—</div>
+      <div class="live-meta">
+        <div class="stat"><div class="k">Distance</div><div class="v" id="dist">-</div></div>
+        <div class="stat"><div class="k">Age</div><div class="v" id="age">—</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 style="margin-bottom:20px">Gate energy</h2>
+    <div class="bars">
+      <div class="bar-row" style="margin-bottom:30px"><div class="label">Moving</div><div class="gates" id="mgates"></div></div>
+      <div class="bar-row"><div class="label">Stationary</div><div class="gates" id="sgates"></div></div>
+      <div class="bar-row gate-nums"><div class="label"></div><div class="gates" id="gatenums"></div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Distance (~120 s)</h2>
+    <div class="row">
+      <span class="pill legend"><i class="dot mov"></i>mov<span class="sep"></span><i class="dot still"></i>still</span>
+    </div>
+    <div class="chart-label">Distance</div>
+    <canvas id="trace" width="1000" height="230"></canvas>
+    <canvas id="statusHist" width="1000" height="50"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Config</h2>
+    <div class="row">
+      <label>Max moving gate</label>
+      <input type="number" id="maxMov" min="1" max="8"/>
+      <label>Max stationary gate</label>
+      <input type="number" id="maxStill" min="1" max="8"/>
+      <label>Unoccupied (s)</label>
+      <input type="number" id="unocc" min="0" max="65535"/>
+      <label>Resolution</label>
+      <select id="resoSel">
+        <option value="0.2">0.2 m / gate</option>
+        <option value="0.75">0.75 m / gate</option>
+      </select>
+    </div>
+    <div class="sens-grid">
+      <div class="sens-col mov">
+        <h3>Moving sensitivity</h3>
+        <div id="movSensRows"></div>
+      </div>
+      <div class="sens-col still">
+        <h3>Still sensitivity</h3>
+        <div id="stillSensRows"></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnRead" class="secondary">Read</button>
+      <button id="btnApply">Apply</button>
+      <button id="btnRestart" class="secondary">Restart module</button>
+      <button id="btnNoise" class="warn">Noise cal (empty room)</button>
+    </div>
+    <div class="msg" id="cfgMsg"></div>
+  </section>
+
+  <section class="card">
+    <h2>Record</h2>
+    <div class="row">
+      <button id="btnRec" class="secondary">Start record</button>
+      <button id="btnDl" class="secondary" disabled>Download CSV</button>
+      <span class="pill" id="recInfo">0 samples</span>
+    </div>
+  </section>
+
+</main>
+<script>
+
+const GATES = 9;
+const TRACE_MS = 120000;
+const COL_MOV = '#f0a03d';
+const COL_STILL = '#3dd68c';
+const COL_STEM = '#8b9bb4';
+const COL_MOV_STATUS = '#a65f12';   // dark orange (status chart only)
+const COL_STILL_STATUS = '#1a7a4a'; // dark green (status chart only)
+const HOLD_M = 0.05;         // keep distance stalled until change ≥5 cm
+const TRACE_BUCKET_MS = 200; // one history point per 200 ms
+let resolutionM = 0.75;
+let maxMovingGate = 8;
+let maxStationaryGate = 8;
+let recording = false;
+let samples = [];
+let heldM = 0; // last held distance (meters) — single track
+// Distance history (bucketed / held). Status strip uses statusTrace (full rate).
+const trace = [];
+const statusTrace = []; // {t, color} — dense, unchanged vs distance bucketing
+
+const mgates = document.getElementById('mgates');
+const sgates = document.getElementById('sgates');
+const movInputs = [];
+const stillInputs = [];
+const movSliders = [];
+const stillSliders = [];
+
+function makeSensRow(gate, kind) {
+  const row = document.createElement('div');
+  row.className = 'sens-row';
+  const g = document.createElement('div');
+  g.className = 'g';
+  g.textContent = 'Gate ' + gate;
+  const num = document.createElement('input');
+  num.type = 'number';
+  num.min = 0;
+  num.max = 100;
+  num.value = 50;
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  slider.min = 0;
+  slider.max = 100;
+  slider.value = 50;
+  const syncPair = () => {
+    const v = Math.max(0, Math.min(100, parseInt(num.value, 10) || 0));
+    num.value = v;
+    slider.value = v;
+    syncCfgMarkers();
+  };
+  num.addEventListener('input', () => {
+    slider.value = num.value;
+    syncCfgMarkers();
+  });
+  slider.addEventListener('input', () => {
+    num.value = slider.value;
+    syncCfgMarkers();
+  });
+  num.addEventListener('change', syncPair);
+  row.appendChild(g);
+  row.appendChild(num);
+  row.appendChild(slider);
+  if (kind === 'mov') {
+    movInputs.push(num);
+    movSliders.push(slider);
+  } else {
+    stillInputs.push(num);
+    stillSliders.push(slider);
+  }
+  return row;
+}
+
+(function initGates() {
+  const gatenums = document.getElementById('gatenums');
+  const movSensRows = document.getElementById('movSensRows');
+  const stillSensRows = document.getElementById('stillSensRows');
+  for (let i = 0; i < GATES; i++) {
+    const m = document.createElement('div');
+    m.className = 'gate-col';
+    m.innerHTML = '<span class="e">0</span><div class="fill mov"></div><span class="cfg">50</span>';
+    mgates.appendChild(m);
+    const s = document.createElement('div');
+    s.className = 'gate-col';
+    s.innerHTML = '<span class="e">0</span><div class="fill still"></div><span class="cfg">50</span>';
+    sgates.appendChild(s);
+    const n = document.createElement('div');
+    n.className = 'gn';
+    n.innerHTML = '<span class="gi">' + i + '</span><span class="gd"></span>';
+    gatenums.appendChild(n);
+    movSensRows.appendChild(makeSensRow(i, 'mov'));
+    stillSensRows.appendChild(makeSensRow(i, 'still'));
+  }
+  syncCfgMarkers();
+})();
+
+function setBars(el, arr) {
+  const kids = el.children;
+  for (let i = 0; i < GATES; i++) {
+    const v = (arr && arr[i]) || 0;
+    const h = Math.max(2, Math.round(v));
+    kids[i].querySelector('.fill').style.height = h + '%';
+    kids[i].querySelector('.e').textContent = v;
+  }
+}
+
+function syncCfgMarkers() {
+  for (let i = 0; i < GATES; i++) {
+    const ms = Math.max(0, Math.min(100, parseInt(movInputs[i].value, 10) || 0));
+    const ss = Math.max(0, Math.min(100, parseInt(stillInputs[i].value, 10) || 0));
+    const mCfg = mgates.children[i].querySelector('.cfg');
+    const sCfg = sgates.children[i].querySelector('.cfg');
+    mCfg.textContent = ms;
+    mCfg.style.bottom = ms + '%';
+    sCfg.textContent = ss;
+    sCfg.style.bottom = ss + '%';
+  }
+}
+
+function labelGates() {
+  const gatenums = document.getElementById('gatenums');
+  const res = resolutionM || 0.75;
+  for (let i = 0; i < GATES; i++) {
+    const hi = (i + 1) * res;
+    const s = hi.toFixed(2).replace(/\.?0+$/, '');
+    const gd = gatenums.children[i].querySelector('.gd');
+    if (gd) gd.textContent = (s === '' ? '0' : s) + ' m';
+  }
+}
+
+/** Y: 0 … ceil(max_m) in 1 m steps (e.g. 2.3 → 0–3, 0.9 → 0–1). */
+function plotYRange(now, t0) {
+  let hi = 0;
+  for (const p of trace) {
+    if (p.t < t0 || p.t > now) continue;
+    if (!(p.m > 0)) continue;
+    if (p.m > hi) hi = p.m;
+  }
+  let ymax = Math.ceil(hi);
+  if (ymax < 1) ymax = 1;
+  return { ymin: 0, ymax };
+}
+
+function drawTrace() {
+  const now = Date.now();
+  const t0 = now - TRACE_MS;
+  const { ymin, ymax } = plotYRange(now, t0);
+  const ySpan = Math.max(0.01, ymax - ymin);
+
+  // --- Distance chart only: dots + colored tip (no stems, no status) ---
+  const c = document.getElementById('trace');
+  const ctx = c.getContext('2d');
+  const w = c.width, h = c.height;
+  const padL = 44, padR = 12, padT = 8;
+  const labelGap = 10; // top padding above X labels
+  const padB = labelGap + 14;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = '#243044';
+  ctx.fillStyle = '#8b9bb4';
+  ctx.font = '11px system-ui,sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  // ymax=1 → 0.25 m steps; ymax≥2 → 0.5 m interim between meters
+  const yStep = ymax <= 1 ? 0.25 : 0.5;
+  const yTicks = [];
+  for (let v = 0; v <= ymax + 1e-9; v = Math.round((v + yStep) * 100) / 100) {
+    yTicks.push(v);
+  }
+  const labelAll = yTicks.length <= 5;
+  for (const v of yTicks) {
+    const yy = padT + plotH * (1 - v / ySpan);
+    const isMain = Math.abs(v - Math.round(v)) < 1e-6;
+    ctx.strokeStyle = isMain ? '#243044' : '#1a2332';
+    ctx.beginPath();
+    ctx.moveTo(padL, yy);
+    ctx.lineTo(padL + plotW, yy);
+    ctx.stroke();
+    if (labelAll || isMain) {
+      ctx.fillStyle = '#8b9bb4';
+      ctx.fillText(isMain ? String(Math.round(v)) : String(v), padL - 6, yy);
+    }
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (let ageMs = 0; ageMs <= TRACE_MS; ageMs += 10000) {
+    const xx = padL + plotW * (1 - ageMs / TRACE_MS);
+    ctx.beginPath();
+    ctx.moveTo(xx, padT);
+    ctx.lineTo(xx, padT + plotH);
+    ctx.stroke();
+    if (ageMs === 0) ctx.fillText('now', xx, padT + plotH + labelGap);
+    else if (ageMs % 30000 === 0) {
+      ctx.fillText('−' + (ageMs / 1000) + ' s', xx, padT + plotH + labelGap);
+    }
+  }
+
+  function xOf(t) {
+    return padL + ((t - t0) / TRACE_MS) * plotW;
+  }
+  function yOf(m) {
+    const clamped = Math.max(ymin, Math.min(ymax, m));
+    return padT + plotH * (1 - (clamped - ymin) / ySpan);
+  }
+
+  const byX = new Map();
+  for (const p of trace) {
+    if (p.t < t0 || p.t > now) continue;
+    if (!(p.m > 0)) continue;
+    const x = Math.round(xOf(p.t));
+    const prev = byX.get(x);
+    if (!prev || p.t > prev.p.t) {
+      byX.set(x, { p, y: yOf(p.m) });
+    }
+  }
+
+  let tip = null;
+  ctx.fillStyle = COL_STEM;
+  for (const [x, { p, y }] of byX) {
+    ctx.beginPath();
+    ctx.arc(x + 0.5, y, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+    if (!tip || p.t > tip.p.t) tip = { p, x: x + 0.5, y };
+  }
+  if (tip) {
+    ctx.fillStyle = tip.p.color;
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // --- Separate status chart (own canvas) ---
+  drawStatusHist(now, t0);
+}
+
+function drawStatusHist(now, t0) {
+  const c = document.getElementById('statusHist');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const w = c.width, h = c.height;
+  const padL = 44, padR = 12, padT = 6, padB = 6;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#0c1016';
+  ctx.fillRect(padL, padT, plotW, plotH);
+  ctx.strokeStyle = '#31415c';
+  ctx.strokeRect(padL + 0.5, padT + 0.5, plotW - 1, plotH - 1);
+
+  const statusByX = new Map();
+  for (const p of statusTrace) {
+    if (p.t < t0 || p.t > now) continue;
+    const x = Math.round(padL + ((p.t - t0) / TRACE_MS) * plotW);
+    if (x < padL || x >= padL + plotW) continue;
+    const prev = statusByX.get(x);
+    // Still then mov so orange wins on same x (as before).
+    if (!prev || p.t > prev.t || (p.t === prev.t && p.color === COL_MOV)) {
+      statusByX.set(x, { t: p.t, color: p.color });
+    }
+  }
+  const barPad = 2;
+  const barTop = padT + barPad;
+  const barH = Math.max(1, plotH - barPad * 2);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padL + 1, barTop, plotW - 2, barH);
+  ctx.clip();
+  for (const [x, { color }] of statusByX) {
+    if (color === COL_MOV) ctx.fillStyle = COL_MOV_STATUS;
+    else if (color === COL_STILL) ctx.fillStyle = COL_STILL_STATUS;
+    else continue;
+    ctx.fillRect(x, barTop, 1, barH);
+  }
+  ctx.restore();
+}
+
+function onLive(d) {
+  const ind = document.getElementById('liveInd');
+  const status = Number(d.status);
+  let label = '-';
+  let indClass = 'none';
+  if (!d.ok) {
+    label = '-';
+    indClass = 'timeout';
+  } else if (status === 1) {
+    label = 'mov';
+    indClass = 'mov';
+  } else if (status === 2) {
+    label = 'still';
+    indClass = 'still';
+  } else if (status === 3) {
+    label = 'both';
+    indClass = 'mov';
+  } else if (status === 0) {
+    label = 'none';
+    indClass = 'none';
+  } else {
+    label = '-';
+    indClass = 'unknown';
+  }
+  ind.className = 'live-ind ' + indClass;
+  ind.textContent = label;
+
+  let distCm = Number(d.detect_cm) || 0;
+  if (d.ok) {
+    if (status === 1 || status === 3) distCm = Number(d.moving_cm) || distCm;
+    else if (status === 2) distCm = Number(d.stationary_cm) || distCm;
+  }
+  document.getElementById('dist').textContent = (distCm / 100).toFixed(2) + ' m';
+
+  if (typeof d.resolution_m === 'number') {
+    resolutionM = d.resolution_m;
+    labelGates();
+  }
+  document.getElementById('age').textContent = (d.age_ms || 0) + ' ms';
+  if (typeof d.wifi_rssi === 'number') {
+    const el = document.getElementById('rssi');
+    el.textContent = 'RSSI ' + d.wifi_rssi + ' dBm';
+    el.className = 'pill rssi' + (d.wifi_rssi > -70 ? ' ok' : d.wifi_rssi > -80 ? '' : ' bad');
+  }
+  setBars(mgates, d.moving_gates);
+  setBars(sgates, d.stationary_gates);
+
+  const now = Date.now();
+  if (d.ok) {
+    const status = Number(d.status);
+    const moving_m = (Number(d.moving_cm) || 0) / 100;
+    const stationary_m = (Number(d.stationary_cm) || 0) / 100;
+    // Single history point (never mov+still pair). Color = real status.
+    // Distance prefers still when present so the Y track stays stalled.
+    let color = null;
+    if (status === 1) color = COL_MOV;
+    else if (status === 2) color = COL_STILL;
+    else if (status === 3) color = COL_MOV;
+
+    let m = 0;
+    if (status === 2 && stationary_m > 0) m = stationary_m;
+    else if (status === 1 && moving_m > 0) m = moving_m;
+    else if (status === 3) {
+      m = stationary_m > 0 ? stationary_m : moving_m;
+    }
+
+    // Status chart: every poll (dense strip — do not bucket).
+    if (color) statusTrace.push({ t: now, color });
+
+    // Distance chart: one stalled point, bucketed separately.
+    if (color && m > 0) {
+      if (heldM > 0 && Math.abs(m - heldM) < HOLD_M) m = heldM;
+      else heldM = m;
+      const bucket = Math.floor(now / TRACE_BUCKET_MS) * TRACE_BUCKET_MS;
+      const last = trace.length ? trace[trace.length - 1] : null;
+      if (last && last.t === bucket) {
+        last.m = m;
+        last.color = color;
+      } else {
+        trace.push({ t: bucket, m, color });
+      }
+    }
+  }
+  while (trace.length && trace[0].t < now - TRACE_MS) trace.shift();
+  while (statusTrace.length && statusTrace[0].t < now - TRACE_MS) {
+    statusTrace.shift();
+  }
+  drawTrace();
+
+  if (recording) {
+    samples.push(d);
+    document.getElementById('recInfo').textContent = samples.length + ' samples';
+    document.getElementById('btnDl').disabled = samples.length === 0;
+  }
+}
+
+function openLive() {
+  const link = document.getElementById('link');
+  const es = new EventSource(location.protocol + '//' + location.hostname + ':82/');
+  es.onopen = () => {
+    link.className = 'pill ok';
+    link.textContent = 'live';
+  };
+  es.onmessage = (ev) => {
+    try {
+      onLive(JSON.parse(ev.data));
+    } catch (e) {}
+  };
+  es.onerror = () => {
+    link.className = 'pill bad';
+    link.textContent = 'reconnecting';
+  };
+}
+
+async function loadConfig() {
+  const msg = document.getElementById('cfgMsg');
+  msg.className = 'msg';
+  msg.textContent = 'Reading…';
+  try {
+    const r = await fetch('/api/radar/config');
+    const d = await r.json();
+    if (!d.ok && d.err) throw new Error(d.err);
+    maxMovingGate = d.max_moving_gate || 8;
+    maxStationaryGate = d.max_stationary_gate || 8;
+    document.getElementById('maxMov').value = maxMovingGate;
+    document.getElementById('maxStill').value = maxStationaryGate;
+    document.getElementById('unocc').value = d.unoccupied_s || 5;
+    resolutionM = d.resolution_m || 0.75;
+    document.getElementById('resoSel').value = String(resolutionM);
+    for (let i = 0; i < GATES; i++) {
+      const ms = (d.moving_sensitivity && d.moving_sensitivity[i]) || 50;
+      const ss = (d.stationary_sensitivity && d.stationary_sensitivity[i]) || 50;
+      movInputs[i].value = ms;
+      movSliders[i].value = ms;
+      stillInputs[i].value = ss;
+      stillSliders[i].value = ss;
+    }
+    syncCfgMarkers();
+    labelGates();
+    drawTrace();
+    msg.textContent = 'Config loaded';
+  } catch (e) {
+    msg.className = 'msg err';
+    msg.textContent = String(e.message || e);
+  }
+}
+
+async function applyConfig(extra) {
+  const msg = document.getElementById('cfgMsg');
+  msg.className = 'msg';
+  msg.textContent = 'Applying…';
+  const body = Object.assign({
+    max_moving_gate: parseInt(document.getElementById('maxMov').value, 10),
+    max_stationary_gate: parseInt(document.getElementById('maxStill').value, 10),
+    unoccupied_s: parseInt(document.getElementById('unocc').value, 10),
+    resolution_m: parseFloat(document.getElementById('resoSel').value),
+    moving_sensitivity: movInputs.map(i => parseInt(i.value, 10) || 0),
+    stationary_sensitivity: stillInputs.map(i => parseInt(i.value, 10) || 0),
+    engineering: true
+  }, extra || {});
+  try {
+    const r = await fetch('/api/radar/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.err || 'apply failed');
+    msg.textContent = 'Applied';
+    await loadConfig();
+  } catch (e) {
+    msg.className = 'msg err';
+    msg.textContent = String(e.message || e);
+  }
+}
+
+document.getElementById('btnRead').onclick = loadConfig;
+document.getElementById('btnApply').onclick = () => applyConfig();
+document.getElementById('btnRestart').onclick = () => applyConfig({ restart: true });
+document.getElementById('btnNoise').onclick = async () => {
+  if (!confirm('Range must be empty. Start background noise calibration?')) return;
+  const msg = document.getElementById('cfgMsg');
+  msg.className = 'msg';
+  msg.textContent = 'Noise cal running…';
+  try {
+    const r = await fetch('/api/radar/noise', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.err || 'noise failed');
+    msg.textContent = 'Noise cal done (state ' + d.noise_state + ')';
+    await loadConfig();
+  } catch (e) {
+    msg.className = 'msg err';
+    msg.textContent = String(e.message || e);
+  }
+};
+
+document.getElementById('btnRec').onclick = () => {
+  recording = !recording;
+  const btn = document.getElementById('btnRec');
+  if (recording) {
+    samples = [];
+    btn.textContent = 'Stop record';
+    document.getElementById('recInfo').textContent = '0 samples';
+  } else {
+    btn.textContent = 'Start record';
+  }
+};
+
+document.getElementById('btnDl').onclick = () => {
+  if (!samples.length) return;
+  const header = ['t_ms','status','status_name','moving_cm','moving_energy','stationary_cm','stationary_energy','detect_cm']
+    .concat([...Array(GATES)].map((_,i)=>'mg'+i))
+    .concat([...Array(GATES)].map((_,i)=>'sg'+i));
+  const t0 = samples[0].age_ms != null ? Date.now() : Date.now();
+  const lines = [header.join(',')];
+  samples.forEach((d, idx) => {
+    const row = [
+      idx * 100,
+      d.status,
+      d.status_name,
+      d.moving_cm,
+      d.moving_energy,
+      d.stationary_cm,
+      d.stationary_energy,
+      d.detect_cm
+    ];
+    for (let i = 0; i < GATES; i++) row.push((d.moving_gates && d.moving_gates[i]) || 0);
+    for (let i = 0; i < GATES; i++) row.push((d.stationary_gates && d.stationary_gates[i]) || 0);
+    lines.push(row.join(','));
+  });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'radar_ld2410c_' + new Date().toISOString().replace(/[:.]/g,'-') + '.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+(async function boot() {
+  try {
+    await fetch('/api/radar/device', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'ld2410c' })
+    });
+  } catch (e) {}
+  loadConfig();
+  labelGates();
+  drawTrace();
+  openLive();
+})();
+</script>
+</body>
+</html>
