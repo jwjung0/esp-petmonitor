@@ -41,6 +41,8 @@ typedef struct {
 } RadarLd2410cConfig;
 
 bool radarLd2410cBegin(void);
+// Hot-switch from web: open UART @ 256000, skip long probe / config dance.
+bool radarLd2410cBeginQuick(void);
 void radarLd2410cEnd(void);
 void radarLd2410cPoll(void);
 bool radarLd2410cCheck(void);

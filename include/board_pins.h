@@ -29,11 +29,12 @@
 #define CAM_PIN_PCLK 13
 
 // Silk URX=IO14 / RTX=IO15 conflict with camera (PCLK=13, XCLK=15).
-// Header order …48, 47, 21… — keep UTX=47, URX=21 (skip 48 = WS2812).
+// Radar on free right-header pins (…41, 40, 39, 38…); 21/47 were previous try.
 // Both radars share these pins (swap module when changing type in UI).
-// HLK-LD2410C: 256000 8N1. HLK-LD1125H: 115200 8N1. VCC=5V.
-#define PIN_RADAR_RX 21 // ESP URX <- radar TX
-#define PIN_RADAR_TX 47 // ESP UTX -> radar RX
+// HLK-LD2410C: 256000 8N1. HLK-LD1125H: 115200 8N1 (datasheet).
+// VCC=5V. LD1125H silk: UT -> GPIO39 (ESP RX), UR -> GPIO38 (ESP TX).
+#define PIN_RADAR_RX 39 // ESP RX <- radar UT (TX)
+#define PIN_RADAR_TX 38 // ESP TX -> radar UR (RX)
 
 #define RADAR_UART_BAUD 256000
 #define RADAR_LD1125H_BAUD 115200

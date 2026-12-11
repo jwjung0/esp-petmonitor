@@ -40,10 +40,18 @@ bool radarSelectParseType(const char *name, RadarType *out) {
 
 RadarType radarSelectGetType(void) { return s_type; }
 
+static const char *compileDefaultName(void) {
+#ifdef PETMONITOR_RADAR_DEFAULT
+  return PETMONITOR_RADAR_DEFAULT;
+#else
+  return "ld1125h";
+#endif
+}
+
 static RadarType loadTypeFromNvs(void) {
   Preferences prefs;
   prefs.begin(kNvsNs, true);
-  String v = prefs.getString(kNvsKey, "ld1125h");
+  String v = prefs.getString(kNvsKey, compileDefaultName());
   prefs.end();
   RadarType t = RADAR_TYPE_LD1125H;
   (void)radarSelectParseType(v.c_str(), &t);
@@ -69,21 +77,35 @@ static void endActive(void) {
   s_active = false;
 }
 
-static bool beginActive(void) {
+static bool beginActive(bool quick) {
   bool ok;
   if (s_type == RADAR_TYPE_LD2410C) {
-    ok = radarLd2410cBegin();
+    ok = quick ? radarLd2410cBeginQuick() : radarLd2410cBegin();
   } else {
-    ok = radarLd1125hBegin();
+    ok = quick ? radarLd1125hBeginQuick() : radarLd1125hBegin();
   }
   s_active = true;
   return ok;
 }
 
 bool radarSelectBegin(void) {
+#ifdef PETMONITOR_RADAR_DEFAULT
+  // Flashed with ./scripts/flash.sh … 1125h|2410c — force that type at boot.
+  RadarType flashed = RADAR_TYPE_LD1125H;
+  if (radarSelectParseType(PETMONITOR_RADAR_DEFAULT, &flashed)) {
+    s_type = flashed;
+    saveTypeToNvs(s_type);
+    Serial.printf("radar select: %s (flash default)\n",
+                  radarSelectTypeName(s_type));
+  } else {
+    s_type = loadTypeFromNvs();
+    Serial.printf("radar select: %s\n", radarSelectTypeName(s_type));
+  }
+#else
   s_type = loadTypeFromNvs();
   Serial.printf("radar select: %s\n", radarSelectTypeName(s_type));
-  return beginActive();
+#endif
+  return beginActive(false);
 }
 
 void radarSelectPoll(void) {
@@ -113,7 +135,9 @@ bool radarSelectSetType(RadarType type) {
   s_type = type;
   saveTypeToNvs(type);
   delay(50);
-  return beginActive();
+  // Quick path: HTTP handler must not block on multi-second UART probes.
+  (void)beginActive(true);
+  return true;
 }
 
 int radarSelectFormatLiveJson(char *buf, size_t bufLen) {

@@ -356,11 +356,7 @@ static esp_err_t handleRadarDevicePost(httpd_req_t *req) {
         req, "{\"ok\":false,\"err\":\"type must be ld1125h or ld2410c\"}",
         HTTPD_RESP_USE_STRLEN);
   }
-  if (!radarSelectSetType(type)) {
-    httpd_resp_set_status(req, "500 Internal Server Error");
-    return httpd_resp_send(req, "{\"ok\":false,\"err\":\"switch failed\"}",
-                           HTTPD_RESP_USE_STRLEN);
-  }
+  (void)radarSelectSetType(type);
   return sendDeviceJson(req);
 }
 

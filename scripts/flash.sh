@@ -1,29 +1,43 @@
 #!/usr/bin/env bash
 # Compile, then upload only if compile succeeds.
-# Usage: ./scripts/flash.sh dev|prod [mp3]
-#   mp3   also upload data/ (LittleFS), including sound.mp3
+# Usage: ./scripts/flash.sh dev|prod 1125h|2410c [mp3]
+#   1125h / 2410c   firmware default radar at boot (also written to NVS)
+#   mp3             also upload data/ (LittleFS), including sound.mp3
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 usage() {
-  echo "Usage: ./scripts/flash.sh dev|prod [mp3]" >&2
+  echo "Usage: ./scripts/flash.sh dev|prod 1125h|2410c [mp3]" >&2
   exit 1
 }
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
+if [[ $# -lt 2 || $# -gt 3 ]]; then
   usage
 fi
 
 case "$1" in
-  dev) ENV="app_s3_dev" ;;
-  prod) ENV="app_s3_prod" ;;
+  dev|prod) MODE="$1" ;;
   *) usage ;;
 esac
 
+case "$2" in
+  1125h|ld1125h|LD1125H)
+    RADAR_LABEL="1125h"
+    RADAR_DEFAULT="ld1125h"
+    ;;
+  2410c|ld2410c|LD2410C)
+    RADAR_LABEL="2410c"
+    RADAR_DEFAULT="ld2410c"
+    ;;
+  *) usage ;;
+esac
+
+ENV="app_s3_${MODE}_${RADAR_LABEL}"
+
 UPLOAD_MP3=0
-if [[ $# -eq 2 ]]; then
-  case "$2" in
+if [[ $# -eq 3 ]]; then
+  case "$3" in
     mp3|--mp3) UPLOAD_MP3=1 ;;
     *) usage ;;
   esac
@@ -40,7 +54,7 @@ resolve_usbmodem_port() {
   printf '%s\n' "${ports[0]}"
 }
 
-echo "==> Mode: $1  env: $ENV"
+echo "==> Mode: $MODE  env: $ENV  radar: $RADAR_LABEL (boot default=$RADAR_DEFAULT)"
 echo "==> Compiling..."
 if ! pio run -e "$ENV"; then
   echo "==> Compile failed — skip upload." >&2
@@ -61,4 +75,4 @@ if [[ "$UPLOAD_MP3" -eq 1 ]]; then
   pio run -e "$ENV" -t uploadfs --upload-port "$PORT"
 fi
 
-echo "==> Done."
+echo "==> Done. Boot radar default: $RADAR_DEFAULT"

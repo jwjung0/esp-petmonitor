@@ -64,6 +64,39 @@
   .msg { min-height:1.2em; color:var(--muted); font-size:12px; }
   .msg.err { color:var(--bad); }
   .hint { color:var(--muted); font-size:12px; margin:0 0 10px; }
+  .cal-steps { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  .cal-step-pill {
+    font-size:11px; padding:3px 8px; border-radius:999px;
+    background:#121821; color:var(--muted); border:1px solid #243044;
+  }
+  .cal-step-pill.active { border-color:var(--acc); color:var(--fg); background:#1a2a3d; }
+  .cal-step-pill.done { border-color:#1e3a2f; color:var(--still); }
+  .cal-step-pill.locked { opacity:.45; }
+  .cal-status {
+    background:#121821; border:1px solid #243044; border-radius:8px;
+    padding:10px 12px; margin:8px 0 12px; font-size:13px; min-height:2.6em;
+  }
+  .cal-status .muted { color:var(--muted); font-size:12px; }
+  .cal-table { width:100%; border-collapse:collapse; font-size:12px; margin:8px 0; }
+  .cal-table th, .cal-table td {
+    border:1px solid #243044; padding:6px 8px; text-align:left;
+  }
+  .cal-table th { color:var(--muted); font-weight:600; }
+  .cal-panel { display:none; }
+  .cal-panel.active { display:block; }
+  input#calLabelM { width:88px; }
+  .cfg-actions { display:flex; gap:8px; width:100%; }
+  .cfg-actions > button { flex:1 1 0; width:0; margin:0; }
+  .cal-actions { display:flex; flex-direction:column; gap:8px; width:100%; }
+  .cal-actions-main {
+    display:flex; gap:8px; width:100%;
+  }
+  .cal-actions-main > button { margin:0; }
+  .cal-actions-main > .cal-btn-primary { flex:8 1 0; width:0; }
+  .cal-actions-main > .cal-btn-side { flex:2 1 0; width:0; }
+  .cal-actions > .cal-btn-done {
+    width:100%; margin:0;
+  }
 </style>
 </head>
 <body>
@@ -96,9 +129,86 @@
     <canvas id="statusHist" width="1000" height="50"></canvas>
   </section>
 
+  <section class="card" id="calCard">
+    <h2>Calibrate</h2>
+    <p class="hint">Low-touch checklist: you only press <b>Start</b> (and set puppy distance). The app records/processes and advances automatically. Suggestions fill Config; Apply stays manual.</p>
+    <div class="cal-steps" id="calStepPills"></div>
+    <div id="calPanels">
+      <div class="cal-panel" data-step="0">
+        <p class="hint">Aim the radar at the bed, then Start. App enables test_mode + low mth, then moves to Empty.</p>
+        <div class="cal-status" id="calStatus0">Status: idle</div>
+        <div class="cal-actions">
+          <div class="cal-actions-main">
+            <button id="calPrimary0" class="cal-btn-primary" data-mode="start">Start 1. Prep</button>
+            <button id="calCancel" class="secondary cal-btn-side">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <div class="cal-panel" data-step="1">
+        <p class="hint">Clear the beam (no human or dog), then Start. App records the noise floor and advances when the timer ends.</p>
+        <div class="cal-status" id="calStatus1">Status: idle</div>
+        <div class="cal-actions">
+          <div class="cal-actions-main">
+            <button id="calPrimary1" class="cal-btn-primary" data-mode="start">Start 2. Empty</button>
+            <button id="calBack1" class="secondary cal-btn-side">Back</button>
+          </div>
+        </div>
+      </div>
+      <div class="cal-panel" data-step="2">
+        <p class="hint">Enter tape distance, place sleeping puppy in beam, then Start. After recording, app continues to Compute (or tap Add another distance during the short countdown).</p>
+        <div class="row">
+          <label>Distance (m)</label>
+          <input type="number" id="calLabelM" min="0.3" max="12" step="0.1" value="1.5"/>
+        </div>
+        <div class="cal-status" id="calStatus2">Status: idle</div>
+        <div class="cal-actions">
+          <div class="cal-actions-main">
+            <button id="calPrimary2" class="cal-btn-primary" data-mode="start">Start 3. Puppy</button>
+            <button id="calBack2" class="secondary cal-btn-side">Back</button>
+          </div>
+          <button id="calAddDist" class="secondary cal-btn-done" disabled>Add another distance</button>
+        </div>
+      </div>
+      <div class="cal-panel" data-step="3">
+        <p class="hint">Runs automatically. Fills Config with suggested mth/rmax, then continues.</p>
+        <div class="cal-status" id="calStatus3">Status: idle</div>
+        <div id="calResultTable"></div>
+        <div class="cal-actions">
+          <div class="cal-actions-main">
+            <button id="calPrimary3" class="cal-btn-primary" data-mode="busy" disabled>Computing…</button>
+            <button id="calBack3" class="secondary cal-btn-side">Back</button>
+          </div>
+        </div>
+      </div>
+      <div class="cal-panel" data-step="4">
+        <p class="hint">Quick live check (auto). Empty → mostly none; puppy → occ/mov. Advances when the timer ends.</p>
+        <div class="cal-status" id="calStatus4">Status: watch live indicators above</div>
+        <div class="cal-actions">
+          <div class="cal-actions-main">
+            <button id="calPrimary4" class="cal-btn-primary" data-mode="busy" disabled>Watching…</button>
+            <button id="calBack4" class="secondary cal-btn-side">Back</button>
+          </div>
+        </div>
+      </div>
+      <div class="cal-panel" data-step="5">
+        <p class="hint">Done. Review Config, optionally clear test_mode, then Apply (session) or Save (persist on module).</p>
+        <div class="cal-status" id="calStatus5">Status: ready for Apply in Config</div>
+        <div class="row">
+          <button id="calDlCsv" class="secondary" disabled>Download cal CSV</button>
+          <button id="calDlJson" class="secondary" disabled>Download cal JSON</button>
+          <button id="calBack5" class="secondary">Back</button>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:24px">
+      <button id="calDlCsvTop" class="secondary" disabled>Download cal CSV</button>
+      <button id="calDlJsonTop" class="secondary" disabled>Download cal JSON</button>
+    </div>
+  </section>
+
   <section class="card">
     <h2>Config</h2>
-    <p class="hint">Module: rmax / mth1–3 (higher = less sensitive). clear_s / mov_s are ESP hold timers. Save writes params to module NVM.</p>
+    <p class="hint">Module: rmax / mth1–3 (higher = less sensitive). clear_s / mov_s are ESP hold timers.</p>
     <div class="row">
       <label>rmax (m)</label>
       <input type="number" id="rmax" min="0.4" max="12" step="0.1"/>
@@ -115,13 +225,18 @@
       <label>mov_s</label>
       <input type="number" id="movS" min="0.5" max="10" step="0.1"/>
       <label><input type="checkbox" id="testMode"/> test_mode (signal str)</label>
-      <label><input type="checkbox" id="saveModule" checked/> save to module</label>
     </div>
-    <div class="row" style="margin-top:10px">
+    <div class="row cfg-actions" style="margin-top:20px">
       <button id="btnRead" class="secondary">Read</button>
-      <button id="btnApply">Apply</button>
+      <button id="btnApply" class="secondary">Apply</button>
+      <button id="btnSave">Save</button>
     </div>
     <div class="msg" id="cfgMsg"></div>
+    <p class="hint" style="margin:0 0 0 ">
+      <b>Apply</b> — session only (lost on radar power-cycle).<br/>
+      <b>Save</b> — Apply + module NVM so settings survive reboot.<br/>
+      <code>clear_s</code> / <code>mov_s</code> always store on the ESP.
+    </p>
   </section>
 
   <section class="card">
@@ -143,11 +258,54 @@ const COL_STILL_STATUS = '#1a7a4a';
 const HOLD_M = 0.05;
 const TRACE_BUCKET_MS = 200;
 
+const CAL_STEPS = ['Prep', 'Empty', 'Puppy', 'Compute', 'Verify', 'Done'];
+const CAL_EMPTY_MS = 75000;
+const CAL_PUPPY_MS = 120000;
+const CAL_PREP_MTH = 15;
+const CAL_PUPPY_GRACE_MS = 8000;
+const CAL_VERIFY_MS = 12000;
+const CAL_START_LABEL = [
+  'Start 1. Prep',
+  'Start 2. Empty',
+  'Start 3. Puppy',
+  'Computing…',
+  'Watching…',
+  'Done'
+];
+const CAL_BANDS = [
+  { key: 'mth1', label: '0–2.8 m', lo: 0, hi: 2.8, max: 600, input: 'mth1' },
+  { key: 'mth2', label: '2.8–8 m', lo: 2.8, hi: 8, max: 300, input: 'mth2' },
+  { key: 'mth3', label: '>8 m', lo: 8, hi: 99, max: 200, input: 'mth3' }
+];
+
 let recording = false;
 let samples = [];
 let heldM = 0;
 const trace = [];
 const statusTrace = [];
+let lastLive = null;
+
+const cal = {
+  step: 0,
+  completed: [false, false, false, false, false, false],
+  saved: null,
+  samples: [],
+  phase: null, // 'empty' | 'puppy' | null
+  labelM: null,
+  recording: false,
+  t0: 0,
+  durationMs: 0,
+  timer: null,
+  sessionStrCount: 0,
+  puppySessions: [],
+  suggestion: null,
+  prepOk: false,
+  emptyDone: false,
+  puppyDone: false,
+  computeOk: false,
+  advanceTimer: null,
+  graceUntil: 0
+};
 
 function plotYRange(now, t0) {
   let hi = 0;
@@ -353,10 +511,30 @@ function onLive(d) {
   while (statusTrace.length && statusTrace[0].t < now - TRACE_MS) statusTrace.shift();
   drawTrace();
 
+  lastLive = d;
+
   if (recording) {
     samples.push(d);
     document.getElementById('recInfo').textContent = samples.length + ' samples';
     document.getElementById('btnDl').disabled = samples.length === 0;
+  }
+
+  if (cal.recording && cal.phase) {
+    const row = {
+      t_ms: Date.now() - cal.t0,
+      phase: cal.phase,
+      label_m: cal.phase === 'puppy' ? cal.labelM : '',
+      mode: d.mode,
+      status_name: d.status_name,
+      distance_m: d.distance_m,
+      age_ms: d.age_ms,
+      str: (typeof d.str === 'number') ? d.str : ''
+    };
+    cal.samples.push(row);
+    if (typeof d.str === 'number') cal.sessionStrCount += 1;
+    updateCalRecordStatus();
+  } else if (cal.step === 4) {
+    updateCalVerifyStatus();
   }
 }
 
@@ -398,10 +576,10 @@ async function loadConfig() {
   }
 }
 
-async function applyConfig() {
+async function applyConfig(saveToModule) {
   const msg = document.getElementById('cfgMsg');
   msg.className = 'msg';
-  msg.textContent = 'Applying…';
+  msg.textContent = saveToModule ? 'Saving…' : 'Applying…';
   const body = {
     rmax: parseFloat(document.getElementById('rmax').value),
     mth1: parseFloat(document.getElementById('mth1').value),
@@ -410,7 +588,7 @@ async function applyConfig() {
     clear_s: parseFloat(document.getElementById('clearS').value),
     mov_s: parseFloat(document.getElementById('movS').value),
     test_mode: document.getElementById('testMode').checked,
-    save: document.getElementById('saveModule').checked
+    save: !!saveToModule
   };
   try {
     const r = await fetch('/api/radar/config', {
@@ -420,7 +598,7 @@ async function applyConfig() {
     });
     const d = await r.json();
     if (!r.ok || d.ok === false) throw new Error(d.err || 'apply failed');
-    msg.textContent = 'Applied';
+    msg.textContent = saveToModule ? 'Saved to module' : 'Applied (session only)';
     await loadConfig();
   } catch (e) {
     msg.className = 'msg err';
@@ -428,8 +606,579 @@ async function applyConfig() {
   }
 }
 
+function readFormConfig() {
+  return {
+    rmax: parseFloat(document.getElementById('rmax').value),
+    mth1: parseFloat(document.getElementById('mth1').value),
+    mth2: parseFloat(document.getElementById('mth2').value),
+    mth3: parseFloat(document.getElementById('mth3').value),
+    clear_s: parseFloat(document.getElementById('clearS').value),
+    mov_s: parseFloat(document.getElementById('movS').value),
+    test_mode: document.getElementById('testMode').checked,
+    save: false
+  };
+}
+
+async function postRadarConfig(body) {
+  const r = await fetch('/api/radar/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.err || 'apply failed');
+  return d;
+}
+
+function percentile(sorted, p) {
+  if (!sorted.length) return 0;
+  if (sorted.length === 1) return sorted[0];
+  const idx = (sorted.length - 1) * p;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+
+function bandForDistance(m) {
+  for (const b of CAL_BANDS) {
+    if (m >= b.lo && m < b.hi) return b;
+  }
+  return CAL_BANDS[CAL_BANDS.length - 1];
+}
+
+function strValues(phase, labelM) {
+  return cal.samples
+    .filter((s) => {
+      if (s.phase !== phase) return false;
+      if (phase === 'puppy' && labelM != null && Number(s.label_m) !== Number(labelM)) return false;
+      return typeof s.str === 'number' || (s.str !== '' && !isNaN(Number(s.str)));
+    })
+    .map((s) => Number(s.str))
+    .filter((v) => !isNaN(v))
+    .sort((a, b) => a - b);
+}
+
+function fmtMmSs(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m + ':' + String(r).padStart(2, '0');
+}
+
+function setCalStatus(step, html, isErr) {
+  const el = document.getElementById('calStatus' + step);
+  if (!el) return;
+  el.innerHTML = html;
+  el.style.borderColor = isErr ? '#5a2a30' : '#243044';
+}
+
+function updateCalDlButtons() {
+  const has = cal.samples.length > 0;
+  ['calDlCsv', 'calDlJson', 'calDlCsvTop', 'calDlJsonTop'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = !has;
+  });
+}
+
+function updateCalRecordStatus() {
+  if (!cal.recording) return;
+  const left = Math.max(0, cal.durationMs - (Date.now() - cal.t0));
+  const phase = cal.phase;
+  const step = phase === 'empty' ? 1 : 2;
+  const lastStr = (lastLive && typeof lastLive.str === 'number') ? lastLive.str.toFixed(1) : '—';
+  const lastMode = (lastLive && lastLive.status_name) ? lastLive.status_name : '—';
+  const label = phase === 'puppy' ? (' @ ' + cal.labelM + ' m') : '';
+  setCalStatus(step,
+    'Status: recording' + label + '<br><span class="muted">remaining ' +
+    fmtMmSs(left) + ' · samples ' + cal.samples.filter((s) => s.phase === phase &&
+      (phase !== 'puppy' || Number(s.label_m) === Number(cal.labelM))).length +
+    ' · str hits ' + cal.sessionStrCount +
+    ' · last mode ' + lastMode + ' str ' + lastStr + '</span>');
+}
+
+function updateCalVerifyStatus() {
+  const left = cal.graceUntil ? Math.max(0, cal.graceUntil - Date.now()) : 0;
+  const leftTxt = left > 0 ? (' · auto-advance in ' + fmtMmSs(left)) : '';
+  if (!lastLive) {
+    setCalStatus(4, 'Status: waiting for live…' +
+      (leftTxt ? '<br><span class="muted">' + leftTxt.trim() + '</span>' : ''));
+    return;
+  }
+  const mode = lastLive.status_name || '—';
+  const dist = (lastLive.ok && Number(lastLive.distance_m) > 0)
+    ? Number(lastLive.distance_m).toFixed(2) + ' m' : '-';
+  const str = (typeof lastLive.str === 'number') ? lastLive.str.toFixed(1) : '—';
+  setCalStatus(4,
+    'Status: watch live' + leftTxt +
+    '<br><span class="muted">now mode=' + mode +
+    ' distance=' + dist + ' str=' + str +
+    ' · empty → mostly none · puppy in place → occ/mov</span>');
+}
+
+function setCalPrimary(step, mode, labelOpt) {
+  const btn = document.getElementById('calPrimary' + step);
+  if (!btn) return;
+  btn.dataset.mode = mode;
+  if (mode === 'start') {
+    btn.disabled = false;
+    btn.textContent = labelOpt || CAL_START_LABEL[step];
+  } else {
+    btn.disabled = true;
+    btn.textContent = labelOpt || (step === 0 ? 'Applying…' : 'Working…');
+  }
+}
+
+function onCalPrimaryClick(step) {
+  const btn = document.getElementById('calPrimary' + step);
+  if (!btn || (btn.dataset.mode || 'start') !== 'start') return;
+  if (step === 0) calStartPrep();
+  else if (step === 1) startCalRecord('empty');
+  else if (step === 2) startCalRecord('puppy');
+}
+
+function stopCalAdvanceTimer() {
+  if (cal.advanceTimer) {
+    clearInterval(cal.advanceTimer);
+    cal.advanceTimer = null;
+  }
+  cal.graceUntil = 0;
+}
+
+function advanceAfterStep(doneStep) {
+  cal.completed[doneStep] = true;
+  for (let i = doneStep + 1; i < cal.completed.length; i++) cal.completed[i] = false;
+  const next = Math.min(doneStep + 1, CAL_STEPS.length - 1);
+  if (next === 1) cal.emptyDone = false;
+  if (next === 2 && doneStep < 2) cal.puppyDone = false;
+  enterCalStep(next);
+}
+
+function renderCalPills() {
+  const host = document.getElementById('calStepPills');
+  host.innerHTML = '';
+  CAL_STEPS.forEach((name, i) => {
+    const span = document.createElement('span');
+    span.className = 'cal-step-pill';
+    if (cal.completed[i]) span.classList.add('done');
+    if (i === cal.step) span.classList.add('active');
+    else if (i > cal.step && !cal.completed[i]) span.classList.add('locked');
+    span.textContent = (cal.completed[i] ? '✓ ' : (i + 1) + '. ') + name;
+    host.appendChild(span);
+  });
+  document.querySelectorAll('.cal-panel').forEach((p) => {
+    p.classList.toggle('active', Number(p.dataset.step) === cal.step);
+  });
+}
+
+function stopCalTimer() {
+  if (cal.timer) {
+    clearInterval(cal.timer);
+    cal.timer = null;
+  }
+  cal.recording = false;
+}
+
+function beginPuppyGraceToCompute() {
+  stopCalAdvanceTimer();
+  document.getElementById('calAddDist').disabled = false;
+  document.getElementById('calLabelM').disabled = false;
+  setCalPrimary(2, 'busy', 'Next: Compute…');
+  cal.graceUntil = Date.now() + CAL_PUPPY_GRACE_MS;
+  const tick = () => {
+    const left = Math.max(0, cal.graceUntil - Date.now());
+    const n = cal.samples.filter((s) =>
+      s.phase === 'puppy' && Number(s.label_m) === Number(cal.labelM)).length;
+    setCalStatus(2,
+      'Status: finished @ ' + cal.labelM + ' m — continuing in ' + fmtMmSs(left) +
+      '<br><span class="muted">session samples ' + n +
+      ' · str hits ' + cal.sessionStrCount +
+      ' · sessions: ' + cal.puppySessions.map((x) => x + 'm').join(', ') +
+      ' · Add another distance to stay</span>');
+    setCalPrimary(2, 'busy', 'Next: Compute ' + fmtMmSs(left));
+    if (left <= 0) {
+      stopCalAdvanceTimer();
+      document.getElementById('calAddDist').disabled = true;
+      advanceAfterStep(2);
+    }
+  };
+  tick();
+  cal.advanceTimer = setInterval(tick, 200);
+}
+
+function beginVerifyAutoAdvance() {
+  stopCalAdvanceTimer();
+  setCalPrimary(4, 'busy', 'Watching…');
+  cal.graceUntil = Date.now() + CAL_VERIFY_MS;
+  const tick = () => {
+    const left = Math.max(0, cal.graceUntil - Date.now());
+    updateCalVerifyStatus();
+    setCalPrimary(4, 'busy', 'Watching ' + fmtMmSs(left));
+    if (left <= 0) {
+      stopCalAdvanceTimer();
+      advanceAfterStep(4);
+    }
+  };
+  tick();
+  cal.advanceTimer = setInterval(tick, 200);
+}
+
+function finishCalRecord() {
+  stopCalTimer();
+  const phase = cal.phase;
+  if (phase === 'empty') {
+    cal.emptyDone = true;
+    const n = cal.samples.filter((s) => s.phase === 'empty').length;
+    setCalStatus(1, 'Status: finished — advancing<br><span class="muted">empty samples ' +
+      n + '</span>');
+    setCalPrimary(1, 'busy', 'Advancing…');
+    updateCalDlButtons();
+    cal.phase = null;
+    setTimeout(() => advanceAfterStep(1), 400);
+    return;
+  }
+  if (phase === 'puppy') {
+    if (!cal.puppySessions.includes(Number(cal.labelM))) {
+      cal.puppySessions.push(Number(cal.labelM));
+    }
+    cal.puppyDone = cal.puppySessions.length > 0;
+    updateCalDlButtons();
+    cal.phase = null;
+    beginPuppyGraceToCompute();
+  }
+}
+
+function startCalRecord(phase) {
+  if (cal.recording) return;
+  if (phase === 'puppy') {
+    const label = parseFloat(document.getElementById('calLabelM').value);
+    if (!(label > 0) || label > 12) {
+      setCalStatus(2, 'Status: enter a valid distance (m)', true);
+      return;
+    }
+    cal.labelM = label;
+    document.getElementById('calLabelM').disabled = true;
+    document.getElementById('calAddDist').disabled = true;
+    setCalPrimary(2, 'busy', 'Recording…');
+  } else {
+    setCalPrimary(1, 'busy', 'Recording…');
+  }
+  cal.phase = phase;
+  cal.durationMs = phase === 'empty' ? CAL_EMPTY_MS : CAL_PUPPY_MS;
+  cal.t0 = Date.now();
+  cal.sessionStrCount = 0;
+  cal.recording = true;
+  updateCalRecordStatus();
+  cal.timer = setInterval(() => {
+    if (Date.now() - cal.t0 >= cal.durationMs) {
+      finishCalRecord();
+    } else {
+      updateCalRecordStatus();
+    }
+  }, 200);
+}
+
+function emptyStrForBand(band) {
+  return cal.samples
+    .filter((s) => {
+      if (s.phase !== 'empty') return false;
+      const v = Number(s.str);
+      if (isNaN(v)) return false;
+      const d = Number(s.distance_m);
+      if (!(d > 0)) return true; // unscoped empty hits count for every band floor
+      return d >= band.lo && d < band.hi;
+    })
+    .map((s) => Number(s.str))
+    .sort((a, b) => a - b);
+}
+
+function computeCalibration() {
+  setCalStatus(3, 'Status: computing…');
+  const rows = [];
+  // Prefer saved pre-prep thresholds as "unchanged" baseline for bands without puppy data.
+  const base = cal.saved || {
+    mth1: parseFloat(document.getElementById('mth1').value) || 60,
+    mth2: parseFloat(document.getElementById('mth2').value) || 30,
+    mth3: parseFloat(document.getElementById('mth3').value) || 20,
+    rmax: parseFloat(document.getElementById('rmax').value) || 6
+  };
+  const proposed = {
+    mth1: base.mth1,
+    mth2: base.mth2,
+    mth3: base.mth3,
+    rmax: base.rmax
+  };
+  let maxPuppyM = 0;
+  let anyPuppy = false;
+
+  for (const band of CAL_BANDS) {
+    const emptyStr = emptyStrForBand(band);
+    const emptyP95 = emptyStr.length ? percentile(emptyStr, 0.95) : 0;
+    const puppyStr = [];
+    for (const dist of cal.puppySessions) {
+      if (dist >= band.lo && dist < band.hi) {
+        puppyStr.push(...strValues('puppy', dist));
+        maxPuppyM = Math.max(maxPuppyM, dist);
+      }
+    }
+    puppyStr.sort((a, b) => a - b);
+    const puppyP25 = puppyStr.length ? percentile(puppyStr, 0.25) : null;
+    let conf = 'unchanged';
+    let mth = proposed[band.key];
+    if (puppyStr.length) {
+      anyPuppy = true;
+      const margin = Math.max(5, 0.15 * puppyP25);
+      if (puppyP25 <= emptyP95 + 2 * margin) {
+        conf = 'weak';
+        mth = Math.max(10, Math.min(band.max,
+          Math.round(Math.max(puppyP25 - margin, emptyP95 + margin))));
+      } else {
+        conf = 'ok';
+        mth = Math.round(puppyP25 - margin);
+        mth = Math.max(emptyP95 + margin, mth);
+        mth = Math.max(10, Math.min(band.max, Math.round(mth)));
+      }
+      proposed[band.key] = mth;
+    }
+    rows.push({
+      band: band.label,
+      key: band.key,
+      nEmpty: emptyStr.length,
+      nPuppy: puppyStr.length,
+      emptyP95: emptyP95.toFixed(1),
+      puppyP25: puppyP25 == null ? '—' : puppyP25.toFixed(1),
+      mth,
+      conf
+    });
+  }
+
+  if (maxPuppyM > 0) {
+    proposed.rmax = Math.min(12, Math.max(proposed.rmax, Math.round((maxPuppyM + 0.5) * 10) / 10));
+  }
+
+  if (!anyPuppy || !cal.emptyDone) {
+    cal.computeOk = false;
+    setCalPrimary(3, 'busy', 'Need more data');
+    setCalStatus(3, 'Status: need more data (empty + at least one puppy session)', true);
+    document.getElementById('calResultTable').innerHTML = '';
+    return null;
+  }
+
+  let html = '<table class="cal-table"><tr><th>Band</th><th>n empty</th><th>n puppy</th>' +
+    '<th>empty p95</th><th>puppy p25</th><th>proposed mth</th><th>confidence</th></tr>';
+  for (const r of rows) {
+    html += '<tr><td>' + r.band + '</td><td>' + r.nEmpty + '</td><td>' + r.nPuppy +
+      '</td><td>' + r.emptyP95 + '</td><td>' + r.puppyP25 + '</td><td>' + r.mth +
+      '</td><td>' + r.conf + '</td></tr>';
+  }
+  html += '</table>';
+  html += '<p class="hint">Proposed rmax=' + proposed.rmax +
+    ' (filled into Config; Apply not sent).</p>';
+  document.getElementById('calResultTable').innerHTML = html;
+
+  document.getElementById('mth1').value = proposed.mth1;
+  document.getElementById('mth2').value = proposed.mth2;
+  document.getElementById('mth3').value = proposed.mth3;
+  document.getElementById('rmax').value = proposed.rmax;
+
+  cal.suggestion = { proposed, rows, emptyP95: rows[0] ? rows[0].emptyP95 : 0 };
+  cal.computeOk = true;
+  setCalPrimary(3, 'busy', 'Advancing…');
+  setCalStatus(3, 'Status: suggestions ready — advancing to verify');
+  setCalStatus(5,
+    'Status: ready for Apply in Config<br><span class="muted">proposed mth1=' +
+    proposed.mth1 + ' mth2=' + proposed.mth2 + ' mth3=' + proposed.mth3 +
+    ' rmax=' + proposed.rmax +
+    ' · turn off test_mode if desired, then Apply or Save</span>');
+  setTimeout(() => advanceAfterStep(3), 600);
+  return proposed;
+}
+
+async function calStartPrep() {
+  setCalStatus(0, 'Status: applying…');
+  setCalPrimary(0, 'busy', 'Applying…');
+  try {
+    await loadConfig();
+    cal.saved = readFormConfig();
+    const body = Object.assign({}, cal.saved, {
+      test_mode: true,
+      mth1: CAL_PREP_MTH,
+      mth2: CAL_PREP_MTH,
+      mth3: CAL_PREP_MTH,
+      save: false
+    });
+    await postRadarConfig(body);
+    document.getElementById('testMode').checked = true;
+    document.getElementById('mth1').value = CAL_PREP_MTH;
+    document.getElementById('mth2').value = CAL_PREP_MTH;
+    document.getElementById('mth3').value = CAL_PREP_MTH;
+    cal.prepOk = true;
+    setCalStatus(0, 'Status: ready — advancing<br><span class="muted">test_mode=1 mth=' +
+      CAL_PREP_MTH + '</span>');
+    setCalPrimary(0, 'busy', 'Advancing…');
+    setTimeout(() => advanceAfterStep(0), 400);
+  } catch (e) {
+    cal.prepOk = false;
+    setCalPrimary(0, 'start');
+    setCalStatus(0, 'Status: failed — ' + String(e.message || e), true);
+  }
+}
+
+async function restoreCalSaved() {
+  if (!cal.saved) return;
+  try {
+    await postRadarConfig(Object.assign({}, cal.saved, { save: false }));
+    document.getElementById('rmax').value = cal.saved.rmax;
+    document.getElementById('mth1').value = cal.saved.mth1;
+    document.getElementById('mth2').value = cal.saved.mth2;
+    document.getElementById('mth3').value = cal.saved.mth3;
+    document.getElementById('clearS').value = cal.saved.clear_s;
+    document.getElementById('movS').value = cal.saved.mov_s;
+    document.getElementById('testMode').checked = !!cal.saved.test_mode;
+  } catch (e) {
+    console.warn('cal restore failed', e);
+  }
+}
+
+function resetCalPrimaries() {
+  setCalPrimary(0, 'start');
+  setCalPrimary(1, 'start');
+  setCalPrimary(2, 'start');
+  setCalPrimary(3, 'busy', 'Computing…');
+  setCalPrimary(4, 'busy', 'Watching…');
+}
+
+async function cancelCalibration() {
+  stopCalTimer();
+  stopCalAdvanceTimer();
+  await restoreCalSaved();
+  cal.step = 0;
+  cal.completed = [false, false, false, false, false, false];
+  cal.samples = [];
+  cal.phase = null;
+  cal.prepOk = false;
+  cal.emptyDone = false;
+  cal.puppyDone = false;
+  cal.computeOk = false;
+  cal.puppySessions = [];
+  cal.suggestion = null;
+  cal.saved = null;
+  document.getElementById('calResultTable').innerHTML = '';
+  document.getElementById('calAddDist').disabled = true;
+  document.getElementById('calLabelM').disabled = false;
+  resetCalPrimaries();
+  setCalStatus(0, 'Status: idle');
+  setCalStatus(1, 'Status: idle');
+  setCalStatus(2, 'Status: idle');
+  setCalStatus(3, 'Status: idle');
+  setCalStatus(4, 'Status: watch live indicators above');
+  setCalStatus(5, 'Status: ready for Apply in Config');
+  updateCalDlButtons();
+  renderCalPills();
+}
+
+function enterCalStep(next) {
+  stopCalAdvanceTimer();
+  cal.step = next;
+  if (next === 0) setCalPrimary(0, 'start');
+  if (next === 1) setCalPrimary(1, 'start');
+  if (next === 2) {
+    setCalPrimary(2, 'start');
+    document.getElementById('calLabelM').disabled = false;
+    document.getElementById('calAddDist').disabled = true;
+  }
+  if (next === 3) {
+    setCalPrimary(3, 'busy', 'Computing…');
+    renderCalPills();
+    computeCalibration();
+    return;
+  }
+  if (next === 4) {
+    renderCalPills();
+    beginVerifyAutoAdvance();
+    return;
+  }
+  if (next === 5) cal.completed[5] = true;
+  renderCalPills();
+}
+
+function calBack(toStep) {
+  if (cal.recording) return;
+  stopCalAdvanceTimer();
+  for (let i = toStep; i < cal.completed.length; i++) cal.completed[i] = false;
+  if (toStep <= 0) cal.prepOk = false;
+  if (toStep <= 1) cal.emptyDone = false;
+  if (toStep <= 2) {
+    cal.puppyDone = cal.puppySessions.length > 0;
+    document.getElementById('calLabelM').disabled = false;
+    document.getElementById('calAddDist').disabled = true;
+  }
+  if (toStep <= 3) cal.computeOk = false;
+  enterCalStep(toStep);
+}
+
+function downloadCalCsv() {
+  if (!cal.samples.length) return;
+  const header = ['t_ms', 'phase', 'label_m', 'mode', 'status_name', 'distance_m', 'age_ms', 'str'];
+  const lines = [header.join(',')];
+  for (const s of cal.samples) {
+    lines.push([
+      s.t_ms, s.phase, s.label_m, s.mode, s.status_name, s.distance_m, s.age_ms, s.str
+    ].join(','));
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'radar_ld1125h_cal_' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function downloadCalJson() {
+  if (!cal.samples.length && !cal.suggestion) return;
+  const payload = {
+    samples: cal.samples,
+    puppySessions: cal.puppySessions,
+    suggestion: cal.suggestion,
+    savedBeforePrep: cal.saved
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'radar_ld1125h_cal_' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+document.getElementById('calPrimary0').onclick = () => onCalPrimaryClick(0);
+document.getElementById('calCancel').onclick = () => cancelCalibration();
+document.getElementById('calPrimary1').onclick = () => onCalPrimaryClick(1);
+document.getElementById('calBack1').onclick = () => calBack(0);
+document.getElementById('calPrimary2').onclick = () => onCalPrimaryClick(2);
+document.getElementById('calBack2').onclick = () => calBack(1);
+document.getElementById('calAddDist').onclick = () => {
+  stopCalAdvanceTimer();
+  document.getElementById('calLabelM').disabled = false;
+  document.getElementById('calAddDist').disabled = true;
+  setCalPrimary(2, 'start');
+  setCalStatus(2,
+    'Status: enter next distance, then Start<br><span class="muted">sessions so far: ' +
+    (cal.puppySessions.length ? cal.puppySessions.map((x) => x + 'm').join(', ') : 'none') +
+    '</span>');
+};
+document.getElementById('calBack3').onclick = () => calBack(2);
+document.getElementById('calBack4').onclick = () => calBack(3);
+document.getElementById('calBack5').onclick = () => calBack(4);
+document.getElementById('calDlCsv').onclick = downloadCalCsv;
+document.getElementById('calDlJson').onclick = downloadCalJson;
+document.getElementById('calDlCsvTop').onclick = downloadCalCsv;
+document.getElementById('calDlJsonTop').onclick = downloadCalJson;
+
+renderCalPills();
+
 document.getElementById('btnRead').onclick = loadConfig;
-document.getElementById('btnApply').onclick = () => applyConfig();
+document.getElementById('btnApply').onclick = () => applyConfig(false);
+document.getElementById('btnSave').onclick = () => applyConfig(true);
 
 document.getElementById('btnRec').onclick = () => {
   recording = !recording;
@@ -466,16 +1215,29 @@ document.getElementById('btnDl').onclick = () => {
 };
 
 (async function boot() {
+  const link = document.getElementById('link');
+  link.className = 'pill bad';
+  link.textContent = 'switching';
   try {
-    await fetch('/api/radar/device', {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch('/api/radar/device', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'ld1125h' })
+      body: JSON.stringify({ type: 'ld1125h' }),
+      signal: ctrl.signal
     });
-  } catch (e) {}
-  await loadConfig();
+    clearTimeout(t);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.ok === false) {
+      link.textContent = 'switch err';
+    }
+  } catch (e) {
+    link.textContent = 'switch timeout';
+  }
   drawTrace();
   openLive();
+  loadConfig();
 })();
 </script>
 </body>

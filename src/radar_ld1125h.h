@@ -37,6 +37,8 @@ typedef struct {
 } RadarLd1125hConfig;
 
 bool radarLd1125hBegin(void);
+// Hot-switch from web: open UART at last/default baud, no long probe.
+bool radarLd1125hBeginQuick(void);
 void radarLd1125hEnd(void);
 void radarLd1125hPoll(void);
 void radarLd1125hSendCmd(const char *cmd);

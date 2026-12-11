@@ -50,12 +50,12 @@ Both modules share the same pins (swap the hardware when changing type in `/web`
 | ----------- | ------------------------- |
 | VCC         | 5V / VIN                  |
 | GND         | GND                       |
-| TX          | **GPIO21** (ESP RX / URX) |
-| RX          | **GPIO47** (ESP TX / UTX) |
+| TX (UT)     | **GPIO39** (ESP RX) |
+| RX (UR)     | **GPIO38** (ESP TX) |
 
 | Module     | UART baud |
 | ---------- | --------- |
-| LD1125H    | **115200** 8N1 (default device) |
+| LD1125H    | **115200** 8N1 |
 | LD2410C    | **256000** 8N1 |
 
 Mount the module a few cm from the Wi‑Fi antenna to reduce false triggers. Do **not** use GPIO48 for UART — it is the onboard WS2812 (bright white when driven). Baud is set automatically when you switch device type.
@@ -100,7 +100,7 @@ data/sound.mp3
 On the board that path is `/sound.mp3`. Replacing the clip does not rebuild the firmware:
 
 ```bash
-./scripts/flash.sh dev mp3
+./scripts/flash.sh dev 1125h mp3
 ```
 
 Mono MP3, 64 kbps, 22050 or 44100 Hz. Stereo is downmixed into the left I2S word. Keep the filename `sound.mp3`. Each `play` repeats the clip **5 times**.
@@ -164,9 +164,22 @@ ESP (petmonitor.local)
 
 ### LD1125H page
 
-Live (mov / occ / none + distance + optional signal), Distance (~120 s) chart, Config, Record. No gate-energy panel.
+Live (mov / occ / none + distance + optional signal), Distance (~120 s) chart, **Calibrate (puppy)**, Config, Record. No gate-energy panel.
 
-Module config (ASCII UART): **`rmax`**, **`mth1`/`mth2`/`mth3`** (higher = less sensitive; range bands 0–2.8 / 2.8–8 / >8 m), **`test_mode`** (adds `str` signal strength), **`save`**. ESP-local hold timers: **`clear_s`**, **`mov_s`** (NVS).
+Module config (ASCII UART): **`rmax`**, **`mth1`/`mth2`/`mth3`** (higher = less sensitive; range bands 0–2.8 / 2.8–8 / >8 m), **`test_mode`** (adds `str` signal strength). UI: **Apply** = session-only; **Save** = Apply + module NVM. ESP-local hold timers: **`clear_s`**, **`mov_s`** (NVS).
+
+#### Puppy calibration checklist
+
+Low-touch wizard on **`/web/ld1125h.html`**. You press **Start** (and enter puppy distance); the app records/processes and **auto-advances**. No Mark complete. Suggestions fill Config only; **Apply** stays manual.
+
+1. **Prep** — Aim at bed; Start → `test_mode=1` + low `mth` → advances to Empty.
+2. **Empty** — Clear beam; Start → ~75 s record → advances to Puppy.
+3. **Puppy** — Enter tape distance; Start → ~120 s record → short countdown to Compute (or **Add another distance**).
+4. **Compute** — Auto; fills `mth1–3` + `rmax` → advances.
+5. **Verify** — Short auto live watch → Done.
+6. **Done** — Optionally clear `test_mode`, then Config **Apply** (try) or **Save** (persist on module). Download cal CSV/JSON anytime after sampling.
+
+Confidence **weak** means puppy signal is too close to the empty floor — remount closer, collect longer, or accept more misses.
 
 Live JSON sample:
 
@@ -240,7 +253,7 @@ USB commands:
 
 - **`wifi_ssid=...`** / **`wifi_pass=...`** — save STA credentials (NVS) and connect
 - **`wifi_clear`** — erase saved SSID/password
-- **`radar_check`** — probes active radar UART1 (URX=GPIO21 / UTX=GPIO47), loopback, raw dump
+- **`radar_check`** — probes active radar UART1 (RX=GPIO39 / TX=GPIO38), loopback, raw dump
 - **`play`** — play `/sound.mp3` from LittleFS (5×)
 - **`stop`** — cancel in-progress play (same as GPIO40 button; no resume)
 - **`vol=0..100`** / **`vol`** — set or print software volume (NVS)
@@ -251,20 +264,22 @@ Radar parameters and device type are configured from **`/web`**.
 
 ```bash
 brew install platformio   # once
-./scripts/build.sh dev        # compile (→ 192.168.45.106:8120)
-./scripts/build.sh prod       # compile (→ 192.168.45.131:8120)
-./scripts/flash.sh dev        # compile + upload firmware
-./scripts/flash.sh prod mp3   # firmware + data/sound.mp3 (LittleFS)
-./scripts/monitor.sh dev      # flash + serial monitor
+./scripts/build.sh dev 1125h     # compile for LD1125H boot default
+./scripts/build.sh prod 2410c    # compile for LD2410C boot default
+./scripts/flash.sh dev 1125h     # compile + upload (boot as LD1125H)
+./scripts/flash.sh prod 2410c mp3  # firmware + data/sound.mp3 (LittleFS)
+./scripts/monitor.sh dev 1125h   # flash + serial monitor
 ```
+
+The `1125h` / `2410c` arg selects env `app_s3_{dev|prod}_{1125h|2410c}` (`PETMONITOR_RADAR_DEFAULT`) and forces that radar at every boot (also written to NVS). Serial monitor shows `RADAR mov 1.23m` / `RADAR occ …` / `RADAR none` (LD1125H) or `RADAR moving|stationary|…` (LD2410C).
 
 Or:
 
 ```bash
-pio run -e app_s3_dev
-pio run -e app_s3_prod -t upload
-pio run -e app_s3_dev -t uploadfs   # same LittleFS upload as ./scripts/flash.sh dev mp3
-pio device monitor -e app_s3_dev
+pio run -e app_s3_dev_1125h
+pio run -e app_s3_prod_2410c -t upload
+pio run -e app_s3_dev_1125h -t uploadfs
+pio device monitor -e app_s3_dev_1125h
 ```
 
 ## Project layout
@@ -274,7 +289,8 @@ include/board_pins.h              camera + radar + amp pins
 src/main.cpp                      boot: Wi‑Fi STA → camera → radarSelect
 src/camera_cam.*                  esp_camera (OV3660 JPEG HD default)
 src/radar_select.*                NVS device type + hot-switch UART driver
-src/radar_ld1125h.*               LD1125H ASCII UART @ 115200 + config JSON
+src/radar_ld1125h.*               LD1125H ASCII UART @ 115200 + JSON
+src/radar_uart.*                  Shared HardwareSerial(1) for both radar drivers
 src/radar_ld2410c.*               LD2410C binary UART @ 256000 + config JSON
 src/radar_push.*                  archived FastAPI ingest (not built)
 src/speaker.*                     MP3 → MAX98357A (/sound.mp3 on LittleFS, 5×)

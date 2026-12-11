@@ -1,6 +1,7 @@
 #include "radar_ld1125h.h"
 
 #include "board_pins.h"
+#include "radar_uart.h"
 
 #include <Arduino.h>
 #include <HardwareSerial.h>
@@ -12,8 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static HardwareSerial RadarUart1(1);
-static HardwareSerial *s_uart = &RadarUart1;
+static HardwareSerial *s_uart = nullptr;
 static int s_uartNum = 1;
 static int s_rxPin = PIN_RADAR_RX;
 static int s_txPin = PIN_RADAR_TX;
@@ -21,6 +21,7 @@ static size_t s_rxBytes = 0;
 static uint8_t s_rawDump[64];
 static size_t s_rawDumpLen = 0;
 static bool s_open = false;
+static int s_baud = RADAR_LD1125H_BAUD;
 
 static const size_t kLineCap = 128;
 static const char *kNvsNs = "radar";
@@ -84,10 +85,11 @@ static void uartClose(HardwareSerial *u) {
   s_open = false;
 }
 
-static void uartOpen(HardwareSerial *u, int rxPin, int txPin) {
+static void uartOpenAt(HardwareSerial *u, int rxPin, int txPin, int baud) {
   uartClose(u);
   u->setRxBufferSize(1024);
-  u->begin(RADAR_LD1125H_BAUD, SERIAL_8N1, rxPin, txPin);
+  u->begin(baud, SERIAL_8N1, rxPin, txPin);
+  s_baud = baud;
   delay(400);
   while (u->available() > 0) {
     (void)u->read();
@@ -96,6 +98,10 @@ static void uartOpen(HardwareSerial *u, int rxPin, int txPin) {
   s_rxBytes = 0;
   s_rawDumpLen = 0;
   s_open = true;
+}
+
+static void uartOpen(HardwareSerial *u, int rxPin, int txPin) {
+  uartOpenAt(u, rxPin, txPin, s_baud);
 }
 
 static void printRawDump(void) {
@@ -153,55 +159,66 @@ static bool uartLoopbackOk(int uartNum) {
   return ok;
 }
 
+static size_t probeOnceAt115200(void) {
+  uartOpenAt(s_uart, PIN_RADAR_RX, PIN_RADAR_TX, RADAR_LD1125H_BAUD);
+  Serial.printf("-- probe UART1 RX=GPIO%d TX=GPIO%d @ %d\n", PIN_RADAR_RX,
+                PIN_RADAR_TX, RADAR_LD1125H_BAUD);
+  size_t n = probeOnce("get_all", 900);
+  if (n == 0) {
+    n = probeOnce("VER", 600);
+  }
+  if (n == 0) {
+    n = probeOnce("rmax", 500);
+  }
+  if (n == 0) {
+    const size_t before = s_rxBytes;
+    pumpRadarMs(1200); // listen for unsolicited mov/occ reports
+    n = s_rxBytes - before;
+  }
+  printRawDump();
+  return n;
+}
+
 bool radarLd1125hCheck(void) {
   Serial.println("==== radar LD1125H check start ====");
-  Serial.printf("expect: radar TX->GPIO%d  radar RX->GPIO%d  VCC=5V GND\n",
-                PIN_RADAR_RX, PIN_RADAR_TX);
+  Serial.printf("expect: radar UT->GPIO%d  radar UR->GPIO%d  VCC=5V GND @ %d\n",
+                PIN_RADAR_RX, PIN_RADAR_TX, RADAR_LD1125H_BAUD);
 
-  uartClose(&RadarUart1);
+  s_uart = &radarUart();
+  uartClose(s_uart);
 
-  s_uart = &RadarUart1;
   s_uartNum = 1;
   s_rxPin = PIN_RADAR_RX;
   s_txPin = PIN_RADAR_TX;
-  uartOpen(&RadarUart1, s_rxPin, s_txPin);
+  s_baud = RADAR_LD1125H_BAUD;
 
+  uartOpenAt(s_uart, s_rxPin, s_txPin, s_baud);
   if (!uartLoopbackOk(1)) {
     Serial.println("radar check FAIL: ESP UART1 loopback broken");
   }
 
-  Serial.printf("-- probe UART1 RX=GPIO%d TX=GPIO%d @ %d\n", s_rxPin, s_txPin,
-                RADAR_LD1125H_BAUD);
-  size_t n = probeOnce("get_all", 700);
-  if (n == 0) {
-    n = probeOnce("VER", 500);
-  }
-  if (n == 0) {
-    const size_t before = s_rxBytes;
-    pumpRadarMs(800);
-    n = s_rxBytes - before;
-  }
-  printRawDump();
-
+  const size_t n = probeOnceAt115200();
   const bool found = (n > 0);
   if (found) {
-    Serial.printf("radar check PASS (%u bytes)\n", (unsigned)n);
+    Serial.printf("radar check PASS (%u bytes) @ %d baud\n", (unsigned)n,
+                  s_baud);
     radarLd1125hSendCmd("get_all");
     pumpRadarMs(400);
   } else {
+    uartOpenAt(s_uart, s_rxPin, s_txPin, s_baud);
     Serial.println("radar check FAIL: no bytes from LD1125H");
     Serial.println("  ESP UART is OK if loopback above said OK.");
     Serial.println("  Then the break is external:");
     Serial.println("  1) LD1125H VCC must be 5V (measure it)");
     Serial.println("  2) Common GND ESP <-> radar");
-    Serial.printf("  3) Radar TX -> ESP GPIO%d (URX)\n", PIN_RADAR_RX);
-    Serial.printf("  4) Radar RX -> ESP GPIO%d (UTX)\n", PIN_RADAR_TX);
-    Serial.println("  5) Module powered? Baud 115200?");
+    Serial.printf("  3) Radar UT -> ESP GPIO%d\n", PIN_RADAR_RX);
+    Serial.printf("  4) Radar UR -> ESP GPIO%d\n", PIN_RADAR_TX);
+    Serial.printf("  5) Baud %d only — module powered?\n", RADAR_LD1125H_BAUD);
     Serial.println("  Type radar_check after fixing");
   }
 
   Serial.printf("active: UART%d RX=GPIO%d TX=GPIO%d @ %d\n", s_uartNum, s_rxPin,
-                s_txPin, RADAR_LD1125H_BAUD);
+                s_txPin, s_baud);
   Serial.println("==== radar LD1125H check end ====");
   return found;
 }
@@ -216,13 +233,16 @@ void radarLd1125hSendCmd(const char *cmd) {
 }
 
 void radarLd1125hEnd(void) {
-  uartClose(&RadarUart1);
+  if (s_uart == nullptr) {
+    s_uart = &radarUart();
+  }
+  uartClose(s_uart);
   s_live = {RADAR_LD1125H_MODE_NONE, 0.f, 0.f, 0.f, false, 0};
   s_lastMovMs = 0;
   s_len = 0;
 }
 
-bool radarLd1125hBegin(void) {
+static void resetLiveAndLoadNvs(void) {
   s_len = 0;
   s_rxBytes = 0;
   s_rawDumpLen = 0;
@@ -234,7 +254,26 @@ bool radarLd1125hBegin(void) {
                 PIN_RADAR_TX, RADAR_LD1125H_BAUD);
   Serial.printf("timing clear=%.1fs mov=%.1fs test_mode=%d (ESP NVS)\n",
                 s_cfg.clear_s, s_cfg.mov_s, (int)s_cfg.test_mode);
+}
 
+bool radarLd1125hBeginQuick(void) {
+  resetLiveAndLoadNvs();
+  s_uart = &radarUart();
+  s_uartNum = 1;
+  s_rxPin = PIN_RADAR_RX;
+  s_txPin = PIN_RADAR_TX;
+  uartOpen(s_uart, s_rxPin, s_txPin);
+  char buf[32];
+  snprintf(buf, sizeof(buf), "test_mode=%d", s_cfg.test_mode ? 1 : 0);
+  radarLd1125hSendCmd(buf);
+  radarLd1125hSendCmd("get_all");
+  pumpRadarMs(200);
+  Serial.println("radar LD1125H quick start (UART open)");
+  return true;
+}
+
+bool radarLd1125hBegin(void) {
+  resetLiveAndLoadNvs();
   const bool ok = radarLd1125hCheck();
   if (ok) {
     char buf[32];
@@ -477,18 +516,21 @@ static void handleLine(char *line) {
       if ((now - s_lastLogMs) >= 500) {
         s_lastLogMs = now;
         if (s_live.has_str) {
-          Serial.printf("%s %.2f m str=%.1f\n", moving ? "MOV" : "OCC", dist,
-                        s_live.str);
+          Serial.printf("RADAR %s %.2fm str=%.1f\n", moving ? "mov" : "occ",
+                        dist, s_live.str);
         } else {
-          Serial.printf("%s %.2f m\n", moving ? "MOV" : "OCC", dist);
+          Serial.printf("RADAR %s %.2fm\n", moving ? "mov" : "occ", dist);
         }
       }
       return;
     }
   }
 
-  tryParseConfigLine(line);
-  Serial.printf("RADAR: %s\n", line);
+  if (tryParseConfigLine(line)) {
+    Serial.printf("RADAR cfg: %s\n", line);
+  } else {
+    Serial.printf("RADAR raw: %s\n", line);
+  }
 }
 
 void radarLd1125hPoll(void) {
@@ -521,6 +563,21 @@ void radarLd1125hPoll(void) {
     } else {
       s_len = 0;
     }
+  }
+
+  // Idle heartbeat so the serial monitor shows the link is alive.
+  static uint32_t s_lastIdleLogMs = 0;
+  const uint32_t now = millis();
+  if ((now - s_lastIdleLogMs) < 2000) {
+    return;
+  }
+  const uint32_t clearMs =
+      static_cast<uint32_t>(s_cfg.clear_s * 1000.f + 0.5f);
+  const bool silent =
+      (s_live.last_ms == 0) || ((now - s_live.last_ms) > clearMs);
+  if (silent) {
+    s_lastIdleLogMs = now;
+    Serial.println("RADAR none");
   }
 }
 

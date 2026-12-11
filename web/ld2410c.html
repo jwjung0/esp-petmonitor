@@ -717,17 +717,30 @@ document.getElementById('btnDl').onclick = () => {
 };
 
 (async function boot() {
+  const link = document.getElementById('link');
+  link.className = 'pill bad';
+  link.textContent = 'switching';
   try {
-    await fetch('/api/radar/device', {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch('/api/radar/device', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'ld2410c' })
+      body: JSON.stringify({ type: 'ld2410c' }),
+      signal: ctrl.signal
     });
-  } catch (e) {}
-  loadConfig();
+    clearTimeout(t);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.ok === false) {
+      link.textContent = 'switch err';
+    }
+  } catch (e) {
+    link.textContent = 'switch timeout';
+  }
   labelGates();
   drawTrace();
   openLive();
+  loadConfig();
 })();
 </script>
 </body>

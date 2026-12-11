@@ -1,6 +1,7 @@
 #include "radar_ld2410c.h"
 
 #include "board_pins.h"
+#include "radar_uart.h"
 
 #include <Arduino.h>
 #include <HardwareSerial.h>
@@ -9,8 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static HardwareSerial RadarUart(1);
-static HardwareSerial *s_uart = &RadarUart;
+static HardwareSerial *s_uart = nullptr;
 
 static const uint32_t kTimeoutMs = 3000;
 static const size_t kRxCap = 512;
@@ -63,6 +63,7 @@ static void uartOpen(void) {
   if (!uartMuTake(200)) {
     return;
   }
+  s_uart = &radarUart();
   uartClose();
   s_uart->setRxBufferSize(2048);
   s_uart->begin(RADAR_UART_BAUD, SERIAL_8N1, PIN_RADAR_RX, PIN_RADAR_TX);
@@ -840,6 +841,29 @@ void radarLd2410cEnd(void) {
   }
   memset(&s_live, 0, sizeof(s_live));
   s_rxLen = 0;
+}
+
+bool radarLd2410cBeginQuick(void) {
+  memset(&s_live, 0, sizeof(s_live));
+  memset(&s_cfg, 0, sizeof(s_cfg));
+  s_cfg.resolution_m = 0.75f;
+  s_rxLen = 0;
+
+  Serial.printf("radar LD2410C UART1 RX=GPIO%d TX=GPIO%d @ %d (quick)\n",
+                PIN_RADAR_RX, PIN_RADAR_TX, RADAR_UART_BAUD);
+  uartOpen();
+  if (enableConfig()) {
+    if (enableEngineering()) {
+      s_cfg.engineering = true;
+    }
+    (void)readParamsLocked();
+    (void)readResolutionLocked();
+    (void)endConfig();
+  } else {
+    Serial.println("radar: quick start — config mode not ready yet");
+  }
+  Serial.println("radar LD2410C quick start (UART open)");
+  return true;
 }
 
 bool radarLd2410cBegin(void) {
