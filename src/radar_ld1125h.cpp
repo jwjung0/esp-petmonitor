@@ -331,8 +331,8 @@ void radarLd1125hApplyConfig(float rmax, float mth1, float mth2, float mth3,
                              bool saveModule) {
   s_cfg.rmax = clampf(rmax, 0.4f, 12.f);
   s_cfg.mth1 = clampf(mth1, 10.f, 600.f);
-  s_cfg.mth2 = clampf(mth2, 10.f, 300.f);
-  s_cfg.mth3 = clampf(mth3, 10.f, 200.f);
+  s_cfg.mth2 = clampf(mth2, 5.f, 300.f);
+  s_cfg.mth3 = clampf(mth3, 5.f, 200.f);
   s_cfg.clear_s = clampf(clear_s, 0.5f, 20.f);
   s_cfg.mov_s = clampf(mov_s, 0.5f, 10.f);
   s_cfg.test_mode = test_mode;

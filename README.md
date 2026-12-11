@@ -164,22 +164,22 @@ ESP (petmonitor.local)
 
 ### LD1125H page
 
-Live (mov / occ / none + distance + optional signal), Distance (~120 s) chart, **Calibrate (puppy)**, Config, Record. No gate-energy panel.
+Live (`mov` / `occ` / `none` / **`no breath`** + distance + optional signal), Distance (~120 s) chart, **Calibrate**, Config, Record. No gate-energy panel.
 
-Module config (ASCII UART): **`rmax`**, **`mth1`/`mth2`/`mth3`** (higher = less sensitive; range bands 0–2.8 / 2.8–8 / >8 m), **`test_mode`** (adds `str` signal strength). UI: **Apply** = session-only; **Save** = Apply + module NVM. ESP-local hold timers: **`clear_s`**, **`mov_s`** (NVS).
+**Goal:** calm breathing stays **`occ`**. The critical moment is a **breathing stop**: after continuous `none` longer than **`breath_stop_s`** (page-local, default 15 s), Live shows **`no breath`**. Body **`mov`** means alive (clears the stop timer). A missed stop (still looking occupied when the chest is still) is worse than a false alarm.
 
-#### Puppy calibration checklist
+Module config (ASCII UART): **`rmax`**, **`mth1`/`mth2`/`mth3`** (higher = less sensitive; range bands 0–2.8 / 2.8–8 / >8 m), **`test_mode`** (adds `str` signal strength). UI: **Apply** = session-only; **Save** = Apply + module NVM. ESP-local hold timers: **`clear_s`** (bridge one breath after last `occ`/`mov`), **`mov_s`** (NVS). **`breath_stop_s`** is browser-local only.
 
-Low-touch wizard on **`/web/ld1125h.html`**. You press **Start** (and enter puppy distance); the app records/processes and **auto-advances**. No Mark complete. Suggestions fill Config only; **Apply** stays manual.
+#### Breath-stop calibration checklist
 
-1. **Prep** — Aim at bed; Start → `test_mode=1` + low `mth` → advances to Empty.
-2. **Empty** — Clear beam; Start → ~75 s record → advances to Puppy.
-3. **Puppy** — Enter tape distance; Start → ~120 s record → short countdown to Compute (or **Add another distance**).
-4. **Compute** — Auto; fills `mth1–3` + `rmax` → advances.
-5. **Verify** — Short auto live watch → Done.
-6. **Done** — Optionally clear `test_mode`, then Config **Apply** (try) or **Save** (persist on module). Download cal CSV/JSON anytime after sampling.
+Low-touch wizard on **`/web/ld1125h.html`**. You press **Start** (and enter puppy distance); the app records/processes and **auto-advances**. Suggestions fill Config only; **Apply** stays manual.
 
-Confidence **weak** means puppy signal is too close to the empty floor — remount closer, collect longer, or accept more misses.
+1. **Prep** — Fix radar facing the bed/rest spot; leave beam empty (no person/dog). Start → `test_mode=1` + low `mth`, then ~75 s empty record (noise floor / “not breathing”) → Puppy.
+2. **Puppy** — Same aim; tape-measure radar→puppy distance; **calmly sleeping** puppy in beam (breathing only; you stay out). Start → ~120 s calm-breath record → short countdown to Compute (or **Add another distance**).
+3. **Compute** — Auto. Places each band’s `mth` **between** empty p95 (floor) and breath p25 (ceiling), **near the ceiling** so a real stop can fall through. Suggests short `clear_s` / `mov_s` and default `breath_stop_s`. Fills Config → Done.
+4. **Done** — Optionally clear `test_mode`, then Config **Apply** (try) or **Save** (persist on module). Download cal CSV/JSON; Restart runs Prep again.
+
+Gap **unable** means calm-breath `str` is too close to the empty floor — remount closer, collect longer, or do **not** lower `mth` (that hides a real stop).
 
 Live JSON sample:
 
